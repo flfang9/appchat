@@ -106,9 +106,10 @@ AppChat ships with a **12-tool MCP server** (`/api/mcp`), a zero-dependency **st
 }
 ```
 
-### All 12 MCP Tools
-- **1:1 Messaging Intelligence:** `list_conversations`, `get_thread`, `search_messages`, `get_conversation_insights`, `send_dm`, `update_contact`
-- **Campaigns & Revenue Attribution:** `list_flows`, `create_campaign`, `get_revenue`, `top_posts`, `export_contacts`, `simulate_inbound`
+### All 16 MCP Tools
+- **1:1 Messaging Intelligence & Dynamic Replies:** `list_conversations`, `get_thread`, `search_messages`, `get_conversation_insights`, `send_dm`, `draft_reply`, `update_contact`
+- **Anti-Ban Safety & Human/Agent Takeover:** `get_safety_status`, `set_safety_policy`, `pause_contact_automation`
+- **Campaigns & Revenue Attribution:** `list_flows`, `create_campaign` (2-step warm opener + Spintax), `get_revenue`, `top_posts`, `export_contacts`, `simulate_inbound`
 
 ---
 

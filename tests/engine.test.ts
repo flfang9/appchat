@@ -4,9 +4,11 @@ import test from "node:test";
 import {
   evaluateCondition,
   interpolate,
+  isOptOutMessage,
   levenshtein,
   matchesTrigger,
   pickPublicReply,
+  resolveSpintax,
   verifyMetaHmac,
   verifyTikTokHmac,
 } from "../src/lib/rules.ts";
@@ -32,6 +34,24 @@ test("interpolate replaces first_name, last_name, username, and custom fields", 
     sampleContact
   );
   assert.equal(out, "Hey Sarah Chen (@sarah.creates) on pro!");
+});
+
+test("resolveSpintax randomizes single-brace variants while keeping {{variables}} intact", () => {
+  const out = interpolate(
+    "{Hey|Hi|Yo} {{first_name}}! {Sent it|Dropped the link}",
+    sampleContact
+  );
+  assert.ok(/^(Hey|Hi|Yo) Sarah! (Sent it|Dropped the link)$/.test(out), out);
+  assert.equal(resolveSpintax("No spintax {{first_name}}"), "No spintax {{first_name}}");
+});
+
+test("isOptOutMessage detects hard stop/unsubscribe phrases without false positives", () => {
+  assert.equal(isOptOutMessage("STOP"), true);
+  assert.equal(isOptOutMessage("unsubscribe!"), true);
+  assert.equal(isOptOutMessage("Stop messaging me"), true);
+  assert.equal(isOptOutMessage("don't dm me"), true);
+  assert.equal(isOptOutMessage("Can you send me the link?"), false);
+  assert.equal(isOptOutMessage("I can't stop using this app!"), false);
 });
 
 test("levenshtein computes single-character typos accurately", () => {

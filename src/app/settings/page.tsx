@@ -766,10 +766,10 @@ export default function SettingsPage() {
           >
             <div>
               <div className="text-xs font-semibold text-zinc-950">
-                Agent Intelligence &amp; MCP Server (12 Tools)
+                Agent Intelligence &amp; MCP Server (16 Tools)
               </div>
               <div className="text-[11px] text-zinc-400">
-                Connect Claude Code, Cursor, or custom AI agents for 1:1 DM reading, signal detection, memory &amp; replies
+                Connect Claude Code, Cursor, or custom AI agents for 1:1 DM reading, anti-ban guardrails, takeover &amp; replies
               </div>
             </div>
             <ChevronDown
@@ -856,7 +856,11 @@ export default function SettingsPage() {
                   "search_messages",
                   "get_conversation_insights",
                   "send_dm",
+                  "draft_reply",
                   "update_contact",
+                  "get_safety_status",
+                  "set_safety_policy",
+                  "pause_contact_automation",
                   "list_flows",
                   "create_campaign",
                   "get_revenue",

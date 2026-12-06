@@ -6,14 +6,37 @@ import type {
   TriggerType,
 } from "./types";
 
+/**
+ * Resolves single-brace spintax like "{Hey|Hi|Yo}" into a random variant
+ * while leaving double-brace {{variables}} untouched.
+ */
+export function resolveSpintax(text: string): string {
+  return text.replace(/(?<!\{)\{([^{}|]+\|[^{}]+)\}(?!\})/g, (_, group: string) => {
+    const options = group
+      .split("|")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (options.length === 0) return "";
+    return options[Math.floor(Math.random() * options.length)];
+  });
+}
+
+const OPT_OUT_REGEX =
+  /^\s*(stop|unsubscribe|opt\s*out|cancel\s*dms?|remove\s*me|stop\s+messaging(\s+me)?|leave\s+me\s+alone|dont\s+dm\s+me|don't\s+dm\s+me|spam)\s*[!.]*\s*$/i;
+
+export function isOptOutMessage(text: string): boolean {
+  return OPT_OUT_REGEX.test(text.trim());
+}
+
 export function interpolate(text: string, contact: ContactRecord): string {
-  return text
+  const withVars = text
     .replace(/\{\{\s*first_name\s*\}\}/gi, contact.firstName)
     .replace(/\{\{\s*last_name\s*\}\}/gi, contact.lastName)
     .replace(/\{\{\s*username\s*\}\}/gi, contact.username)
     .replace(/\{\{\s*custom\.([a-zA-Z0-9_]+)\s*\}\}/gi, (_, key: string) => {
       return contact.customFields[key] ?? "";
     });
+  return resolveSpintax(withVars);
 }
 
 export function levenshtein(a: string, b: string): number {

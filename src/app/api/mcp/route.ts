@@ -18,6 +18,15 @@ import {
 } from "@/lib/intelligence";
 import { getInstagramConfig, sendInstagramDM } from "@/lib/instagram";
 import { runSimulation } from "@/lib/engine";
+import {
+  getSafetyPolicy,
+  getSafetyStatus,
+  pauseContactAutomation,
+  resumeContactAutomation,
+  setSafetyPolicy,
+} from "@/lib/safety";
+import { generateDynamicAiReply } from "@/lib/ai-reply";
+import { interpolate } from "@/lib/rules";
 
 const MCP_TOOLS = [
   // ── 1:1 Messaging Intelligence Tools ─────────────────────────────────────
@@ -141,6 +150,64 @@ const MCP_TOOLS = [
     },
   },
 
+  {
+    name: "draft_reply",
+    description:
+      "Generate a context-aware dynamic 1:1 reply for a contact based on their recent DM history, CRM tags, and memory (uses BYOK OpenAI/Anthropic if configured, or Spintax fallback). Optionally saves the draft onto the contact.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contactId: { type: "string" },
+        username: { type: "string" },
+        systemPrompt: { type: "string", description: "Optional custom persona/instructions" },
+        tone: { type: "string", description: 'Optional tone, e.g. "casual founder", "concise support"' },
+        saveDraft: { type: "boolean", description: "Save draft to contact customFields.draft_reply" },
+      },
+    },
+  },
+  {
+    name: "get_safety_status",
+    description:
+      "Inspect anti-ban account safety health: hourly & daily DM velocity vs caps, throttled state, opted-out contacts, paused 1:1 takeover threads, and humanized jitter settings.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "set_safety_policy",
+    description:
+      "Update anti-ban safety guardrails (maxDmsPerHour, maxDmsPerDay, jitterMinSec, jitterMaxSec, autoPauseOnHumanReplyHours, requireWarmOpener).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        maxDmsPerHour: { type: "number" },
+        maxDmsPerDay: { type: "number" },
+        jitterMinSec: { type: "number" },
+        jitterMaxSec: { type: "number" },
+        autoPauseOnHumanReplyHours: { type: "number" },
+        requireWarmOpener: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "pause_contact_automation",
+    description:
+      "Pause or resume static keyword flows for a specific contact so an agent or human can handle the 1:1 thread cleanly without bot interruptions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contactId: { type: "string" },
+        username: { type: "string" },
+        paused: { type: "boolean", description: "true to pause bots, false to resume" },
+        hours: { type: "number", description: "Optional pause duration in hours" },
+        permanent: { type: "boolean", description: "Pause indefinitely until resumed" },
+        reason: { type: "string", description: "Reason for takeover/pause" },
+      },
+      required: ["paused"],
+    },
+  },
+
   // ── Campaign, Automation & Mobile Revenue Attribution Tools ──────────────
   {
     name: "list_flows",
@@ -188,7 +255,12 @@ const MCP_TOOLS = [
         },
         dmText: {
           type: "string",
-          description: "Optional custom DM copy (supports {{first_name}})",
+          description: "Optional custom DM copy (supports {{first_name}} and {Spintax|Variants})",
+        },
+        warmOpener: {
+          type: "boolean",
+          description:
+            "Anti-spam 2-step funnel: send a linkless quick-reply opener first, then drop the tracked URL only after they tap (defaults to safety policy)",
         },
         activate: {
           type: "boolean",
@@ -443,8 +515,9 @@ async function handleToolCall(
     if (!row) {
       return { error: "Contact not found. Provide a valid contactId or username." };
     }
-    const text = String(args.text || "").trim();
-    if (!text) return { error: "text is required" };
+    const rawText = String(args.text || "").trim();
+    if (!rawText) return { error: "text is required" };
+    const text = interpolate(rawText, serializeContact(row));
 
     const thread = db
       .select()
@@ -523,6 +596,9 @@ async function handleToolCall(
       .where(eq(contacts.id, row.id))
       .run();
 
+    // Auto-pause static keyword flows so bots don't talk over the agent's 1:1 thread
+    pauseContactAutomation(row.id, { reason: "Agent sent 1:1 DM via MCP" });
+
     return {
       ok: true,
       messageId: msgId,
@@ -577,6 +653,88 @@ async function handleToolCall(
       username: row.username,
       tags: Array.from(nextTags),
       customFields: nextFields,
+    };
+  }
+
+  if (name === "draft_reply") {
+    const row = findContactRow(args);
+    if (!row) {
+      return { error: "Contact not found. Provide a valid contactId or username." };
+    }
+    const contact = serializeContact(row);
+    const thread = db
+      .select()
+      .from(messages)
+      .where(eq(messages.contactId, contact.id))
+      .orderBy(asc(messages.createdAt))
+      .all()
+      .map(serializeMessage);
+
+    const draft = await generateDynamicAiReply({
+      contact,
+      recentMessages: thread,
+      systemPrompt: args.systemPrompt ? String(args.systemPrompt) : undefined,
+      tone: args.tone ? String(args.tone) : undefined,
+    });
+
+    if (args.saveDraft === true) {
+      const nextFields = { ...contact.customFields, draft_reply: draft.text };
+      db.update(contacts)
+        .set({ customFieldsJson: JSON.stringify(nextFields) })
+        .where(eq(contacts.id, contact.id))
+        .run();
+    }
+
+    return {
+      ok: true,
+      contactId: contact.id,
+      username: contact.username,
+      draft: draft.text,
+      provider: draft.provider,
+      savedToContact: args.saveDraft === true,
+    };
+  }
+
+  if (name === "get_safety_status") {
+    return getSafetyStatus();
+  }
+
+  if (name === "set_safety_policy") {
+    const updated = setSafetyPolicy({
+      ...(typeof args.maxDmsPerHour === "number" ? { maxDmsPerHour: args.maxDmsPerHour } : {}),
+      ...(typeof args.maxDmsPerDay === "number" ? { maxDmsPerDay: args.maxDmsPerDay } : {}),
+      ...(typeof args.jitterMinSec === "number" ? { jitterMinSec: args.jitterMinSec } : {}),
+      ...(typeof args.jitterMaxSec === "number" ? { jitterMaxSec: args.jitterMaxSec } : {}),
+      ...(typeof args.autoPauseOnHumanReplyHours === "number"
+        ? { autoPauseOnHumanReplyHours: args.autoPauseOnHumanReplyHours }
+        : {}),
+      ...(typeof args.requireWarmOpener === "boolean"
+        ? { requireWarmOpener: args.requireWarmOpener }
+        : {}),
+    });
+    return { ok: true, policy: updated };
+  }
+
+  if (name === "pause_contact_automation") {
+    const row = findContactRow(args);
+    if (!row) {
+      return { error: "Contact not found. Provide a valid contactId or username." };
+    }
+    if (args.paused === false) {
+      resumeContactAutomation(row.id);
+      return { ok: true, contactId: row.id, username: row.username, paused: false };
+    }
+    const res = pauseContactAutomation(row.id, {
+      hours: typeof args.hours === "number" ? args.hours : undefined,
+      permanent: args.permanent === true,
+      reason: args.reason ? String(args.reason) : "Paused by agent via MCP",
+    });
+    return {
+      ok: res.ok,
+      contactId: row.id,
+      username: row.username,
+      paused: true,
+      pausedUntil: res.pausedUntil ?? "indefinite",
     };
   }
 
@@ -640,61 +798,143 @@ async function handleToolCall(
 
     const dmText =
       (args.dmText ? String(args.dmText) : "") ||
-      `Hey {{first_name}}! 👋 Saw your "${kw}" comment — here's your direct link:`;
+      `{Hey|Hi|Yo} {{first_name}}! 👋 {Saw your "${kw}" comment|Just saw you comment "${kw}"} — here's your direct link:`;
 
-    const nodes = [
-      {
-        id: "mcp-trig",
-        type: "trigger",
-        position: { x: 60, y: 120 },
-        data: {
-          label: `${channel === "tiktok" ? "TikTok" : "IG"} Comment: ${kw}`,
-          triggerType: channel === "tiktok" ? "tt_comment" : "ig_comment",
-          keywords: [kw],
-          matchMode: "contains",
-          fuzzyMatch: true,
-          cooldownHours: 24,
-          publicReplies: [
-            "Just sent it to your DMs! Check your inbox ✨",
-            "Dropped the link in your DMs 🙌",
-            "Sent! Let me know what you think 🚀",
-          ],
-          publicReply: "Just sent it to your DMs! Check your inbox ✨",
-        },
-      },
-      {
-        id: "mcp-tag",
-        type: "action",
-        position: { x: 420, y: 120 },
-        data: {
-          label: `Tag #${kw.toLowerCase()}`,
-          actionType: "add_tag",
-          tag: `${kw.toLowerCase()}-lead`,
-        },
-      },
-      {
-        id: "mcp-msg",
-        type: "message",
-        position: { x: 740, y: 90 },
-        data: {
-          label: "Send Tracked App Link",
-          text: dmText,
-          buttons: [
-            {
-              id: "mcp-btn-url",
-              label: "Open App Link",
-              type: "url",
-              url: trackedUrl,
+    const useWarmOpener =
+      typeof args.warmOpener === "boolean"
+        ? args.warmOpener
+        : getSafetyPolicy().requireWarmOpener;
+
+    const nodes = useWarmOpener
+      ? [
+          {
+            id: "mcp-trig",
+            type: "trigger",
+            position: { x: 60, y: 120 },
+            data: {
+              label: `${channel === "tiktok" ? "TikTok" : "IG"} Comment: ${kw}`,
+              triggerType: channel === "tiktok" ? "tt_comment" : "ig_comment",
+              keywords: [kw],
+              matchMode: "contains",
+              fuzzyMatch: true,
+              cooldownHours: 24,
+              publicReplies: [
+                "{Just sent|Dropped} a quick DM! Check your inbox ✨",
+                "Sent it over to your DMs {🙌|🚀}",
+                "{Check your DMs|Just DM'd you} — let me know what you think!",
+              ],
+              publicReply: "Just sent a quick DM! Check your inbox ✨",
             },
-          ],
-        },
-      },
-    ];
+          },
+          {
+            id: "mcp-tag",
+            type: "action",
+            position: { x: 380, y: 120 },
+            data: {
+              label: `Tag #${kw.toLowerCase()}`,
+              actionType: "add_tag",
+              tag: `${kw.toLowerCase()}-lead`,
+            },
+          },
+          {
+            id: "mcp-warm",
+            type: "message",
+            position: { x: 700, y: 90 },
+            data: {
+              label: "Warm Linkless Opener (Anti-Spam)",
+              text: `{Hey|Hi|Yo} {{first_name}}! {Saw your "${kw}" comment|Just saw you dropped "${kw}"} — want me to send over the link? 👇`,
+              buttons: [
+                {
+                  id: "mcp-btn-yes",
+                  label: "Yes, send it! 🚀",
+                  type: "quick_reply",
+                },
+              ],
+            },
+          },
+          {
+            id: "mcp-msg",
+            type: "message",
+            position: { x: 1060, y: 90 },
+            data: {
+              label: "Send Tracked App Link",
+              text: dmText,
+              buttons: [
+                {
+                  id: "mcp-btn-url",
+                  label: "Open App Link",
+                  type: "url",
+                  url: trackedUrl,
+                },
+              ],
+            },
+          },
+        ]
+      : [
+          {
+            id: "mcp-trig",
+            type: "trigger",
+            position: { x: 60, y: 120 },
+            data: {
+              label: `${channel === "tiktok" ? "TikTok" : "IG"} Comment: ${kw}`,
+              triggerType: channel === "tiktok" ? "tt_comment" : "ig_comment",
+              keywords: [kw],
+              matchMode: "contains",
+              fuzzyMatch: true,
+              cooldownHours: 24,
+              publicReplies: [
+                "{Just sent|Dropped} it to your DMs! Check your inbox ✨",
+                "Dropped the link in your DMs {🙌|🚀}",
+                "{Sent|Just sent it}! Let me know what you think 🚀",
+              ],
+              publicReply: "Just sent it to your DMs! Check your inbox ✨",
+            },
+          },
+          {
+            id: "mcp-tag",
+            type: "action",
+            position: { x: 420, y: 120 },
+            data: {
+              label: `Tag #${kw.toLowerCase()}`,
+              actionType: "add_tag",
+              tag: `${kw.toLowerCase()}-lead`,
+            },
+          },
+          {
+            id: "mcp-msg",
+            type: "message",
+            position: { x: 740, y: 90 },
+            data: {
+              label: "Send Tracked App Link",
+              text: dmText,
+              buttons: [
+                {
+                  id: "mcp-btn-url",
+                  label: "Open App Link",
+                  type: "url",
+                  url: trackedUrl,
+                },
+              ],
+            },
+          },
+        ];
 
-    const edges = [
-      { id: "e-mcp-1", source: "mcp-trig", target: "mcp-tag", animated: true },
-      { id: "e-mcp-2", source: "mcp-tag", target: "mcp-msg", animated: true },
-    ];
+    const edges = useWarmOpener
+      ? [
+          { id: "e-mcp-1", source: "mcp-trig", target: "mcp-tag", animated: true },
+          { id: "e-mcp-2", source: "mcp-tag", target: "mcp-warm", animated: true },
+          {
+            id: "e-mcp-3",
+            source: "mcp-warm",
+            sourceHandle: "mcp-btn-yes",
+            target: "mcp-msg",
+            animated: true,
+          },
+        ]
+      : [
+          { id: "e-mcp-1", source: "mcp-trig", target: "mcp-tag", animated: true },
+          { id: "e-mcp-2", source: "mcp-tag", target: "mcp-msg", animated: true },
+        ];
 
     db.insert(flows)
       .values({

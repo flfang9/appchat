@@ -12,10 +12,12 @@ import { serializeContact, serializeFlow } from "./serializers";
 import {
   evaluateCondition,
   interpolate,
+  isOptOutMessage,
   matchesTrigger,
   pickPublicReply,
 } from "./rules";
 import { classifyMessageSignals, dispatchAgentWebhook } from "./intelligence";
+import { getSafetyStatus, isContactAutomationPaused } from "./safety";
 import type {
   AbSplitNodeData,
   ActionNodeData,
@@ -199,6 +201,146 @@ export function runSimulation(input: SimulateInput): SimulationResult {
 
   const generatedMessages: MessageRecord[] = [userMsg];
   const trace: ExecutionStepTrace[] = [];
+
+  // 1b. Hard Opt-Out Guard (zero-tolerance anti-spam protection)
+  if (isOptOutMessage(input.text)) {
+    const nextTags = contact.tags.includes("opted-out")
+      ? contact.tags
+      : [...contact.tags, "opted-out"];
+    contact.tags = nextTags;
+    contact.subscribed = false;
+
+    const confirmId = `msg-${crypto.randomUUID().slice(0, 8)}`;
+    const confirmMsg: MessageRecord = {
+      id: confirmId,
+      contactId: contact.id,
+      flowId: null,
+      sender: "bot",
+      channel: contact.channel,
+      eventType: "dm",
+      content:
+        "Got it — you're unsubscribed and won't receive automated DMs from us.",
+      buttons: [],
+      createdAt: now,
+    };
+    db.insert(messages)
+      .values({
+        id: confirmMsg.id,
+        contactId: confirmMsg.contactId,
+        flowId: null,
+        sender: "bot",
+        channel: confirmMsg.channel,
+        eventType: "dm",
+        content: confirmMsg.content,
+        buttonsJson: "[]",
+        createdAt: now,
+      })
+      .run();
+    generatedMessages.push(confirmMsg);
+
+    db.update(contacts)
+      .set({
+        subscribed: 0,
+        tagsJson: JSON.stringify(nextTags),
+        lastActiveAt: now,
+      })
+      .where(eq(contacts.id, contact.id))
+      .run();
+
+    dispatchAgentWebhook({
+      event: "inbound.opt_out",
+      channel: contact.channel,
+      contact: { id: contact.id, username: contact.username },
+      message: userMsg,
+    });
+
+    return {
+      matchedFlowId: null,
+      matchedFlowName: null,
+      messages: generatedMessages,
+      trace: [
+        {
+          nodeId: "safety-optout",
+          nodeType: "action",
+          label: "Hard Opt-Out Honored",
+          detail: "Contact unsubscribed & tagged #opted-out. All future automations blocked.",
+        },
+      ],
+      updatedContact: { ...contact, lastActiveAt: now },
+    };
+  }
+
+  // 1c. Human/Agent Takeover & Opt-Out Pause Guard
+  const pauseState = isContactAutomationPaused(contact);
+  if (pauseState.paused && input.eventType !== "button_click") {
+    db.update(contacts)
+      .set({ lastActiveAt: now })
+      .where(eq(contacts.id, contact.id))
+      .run();
+
+    dispatchAgentWebhook({
+      event: "inbound.human_takeover_message",
+      channel: contact.channel,
+      eventType: input.eventType,
+      signals: classifyMessageSignals(input.text),
+      pauseReason: pauseState.reason,
+      contact: {
+        id: contact.id,
+        name: `${contact.firstName} ${contact.lastName}`.trim(),
+        username: contact.username,
+        tags: contact.tags,
+        customFields: contact.customFields,
+      },
+      message: userMsg,
+    });
+
+    return {
+      matchedFlowId: null,
+      matchedFlowName: null,
+      messages: generatedMessages,
+      trace: [
+        {
+          nodeId: "safety-paused",
+          nodeType: "trigger",
+          label: "Automation Paused (1:1 Takeover)",
+          detail: `${pauseState.reason || "Paused"} — static flows skipped so human/agent can reply cleanly.`,
+        },
+      ],
+      updatedContact: { ...contact, lastActiveAt: now },
+    };
+  }
+
+  // 1d. Anti-Ban Hourly/Daily Velocity Guard
+  const safety = getSafetyStatus();
+  if (safety.throttled && input.eventType !== "button_click") {
+    db.update(contacts)
+      .set({ lastActiveAt: now })
+      .where(eq(contacts.id, contact.id))
+      .run();
+
+    dispatchAgentWebhook({
+      event: "safety.throttled",
+      channel: contact.channel,
+      velocity: safety.velocity,
+      contact: { id: contact.id, username: contact.username },
+      message: userMsg,
+    });
+
+    return {
+      matchedFlowId: null,
+      matchedFlowName: null,
+      messages: generatedMessages,
+      trace: [
+        {
+          nodeId: "safety-throttle",
+          nodeType: "trigger",
+          label: "Anti-Ban Rate Cap Active",
+          detail: `Paused auto-DM (${safety.velocity.dmsLastHour}/${safety.policy.maxDmsPerHour} this hour) to protect account health.`,
+        },
+      ],
+      updatedContact: { ...contact, lastActiveAt: now },
+    };
+  }
 
   // 2. Load candidate flows
   const allFlowRows = db.select().from(flows).all().map(serializeFlow);

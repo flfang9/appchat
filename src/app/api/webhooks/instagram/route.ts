@@ -11,6 +11,9 @@ import {
   upsertInstagramContact,
   verifyMetaSignature,
 } from "@/lib/instagram";
+import { computeHumanJitterMs } from "@/lib/safety";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Meta Webhook Verification (GET)
 export async function GET(request: Request) {
@@ -202,7 +205,11 @@ export async function POST(request: Request) {
         const botMessages = sim.messages.filter((m) => m.sender === "bot");
         const sendErrors: string[] = [];
 
-        if (entryCreds.accessToken) {
+        if (entryCreds.accessToken && (sim.publicReply || botMessages.length > 0)) {
+          // Humanized pacing delay (capped at 4s inside webhook HTTP lifecycle so Meta never times out)
+          const jitterMs = Math.min(4000, computeHumanJitterMs());
+          if (jitterMs > 0) await sleep(jitterMs);
+
           if (sim.publicReply) {
             const pub = await replyToInstagramComment({
               commentId,

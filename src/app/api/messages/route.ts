@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { contacts, messages } from "@/db/schema";
 import { serializeMessage } from "@/lib/serializers";
 import { getInstagramConfig, sendInstagramDM } from "@/lib/instagram";
+import { pauseContactAutomation } from "@/lib/safety";
 
 export async function POST(request: Request) {
   const body = await request.json();
@@ -55,6 +56,9 @@ export async function POST(request: Request) {
     .set({ lastActiveAt: now })
     .where(eq(contacts.id, contactId))
     .run();
+
+  // Auto-pause static bots for this contact so human 1:1 replies are never interrupted
+  pauseContactAutomation(contactId, { reason: "Human replied in Live Chat" });
 
   return NextResponse.json(
     { ...serializeMessage(row), igDelivery },
