@@ -91,12 +91,47 @@ function wrapTrackedButtons(
     publicBaseUrl?: string;
   }
 ): MessageButton[] {
-  const baseUrl = opts.publicBaseUrl;
-  if (!baseUrl) return buttons;
   const now = new Date().toISOString();
   return buttons.map((btn) => {
     if (btn.type !== "url" || !btn.url) return btn;
-    if (btn.url.includes("/l/fc_")) return btn;
+
+    // If the button already points to a campaign-level /l/fc_... link (contactId === null),
+    // clone it into a unique per-commenter link so revenue webhooks auto-attribute to this contact.
+    const existingMatch = btn.url.match(/\/l\/(fc_[a-zA-Z0-9_-]+)/);
+    if (existingMatch) {
+      const templateCode = existingMatch[1];
+      const template = db
+        .select()
+        .from(smartLinks)
+        .where(eq(smartLinks.code, templateCode))
+        .get();
+      if (template && !template.contactId) {
+        const personalCode = `fc_${crypto.randomUUID().slice(0, 7)}`;
+        db.insert(smartLinks)
+          .values({
+            code: personalCode,
+            flowId: opts.flowId,
+            postId: opts.postId ?? template.postId ?? null,
+            contactId: opts.contactId,
+            label: template.label || btn.label,
+            iosUrl: template.iosUrl,
+            androidUrl: template.androidUrl,
+            fallbackUrl: template.fallbackUrl,
+            clicks: 0,
+            createdAt: now,
+          })
+          .run();
+        return {
+          ...btn,
+          url: btn.url.replace(`/l/${templateCode}`, `/l/${personalCode}`),
+        };
+      }
+      return btn;
+    }
+
+    const baseUrl = opts.publicBaseUrl;
+    if (!baseUrl) return btn;
+
     const code = `fc_${crypto.randomUUID().slice(0, 7)}`;
     db.insert(smartLinks)
       .values({

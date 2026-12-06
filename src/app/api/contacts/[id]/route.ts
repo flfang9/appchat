@@ -60,3 +60,17 @@ export async function PATCH(
   const updated = db.select().from(contacts).where(eq(contacts.id, id)).get()!;
   return NextResponse.json(serializeContact(updated));
 }
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { id } = await context.params;
+  const existing = db.select().from(contacts).where(eq(contacts.id, id)).get();
+  if (!existing) {
+    return NextResponse.json({ error: "Contact not found" }, { status: 404 });
+  }
+  db.delete(messages).where(eq(messages.contactId, id)).run();
+  db.delete(contacts).where(eq(contacts.id, id)).run();
+  return NextResponse.json({ ok: true, id });
+}

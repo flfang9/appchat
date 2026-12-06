@@ -27,6 +27,14 @@ const MCP_TOOLS = [
           type: "string",
           description: "App Store, Play Store, or Web-to-App funnel URL",
         },
+        iosUrl: {
+          type: "string",
+          description: "Optional iOS App Store URL (defaults to url)",
+        },
+        androidUrl: {
+          type: "string",
+          description: "Optional Google Play Store URL for Android users",
+        },
         name: { type: "string", description: "Optional campaign name" },
         channel: {
           type: "string",
@@ -98,7 +106,9 @@ function handleToolCall(
 ): unknown {
   if (name === "create_campaign") {
     const kw = String(args.keyword || "APP").trim().toUpperCase();
-    const url = String(args.url || "https://apps.apple.com").trim();
+    const iosUrl = String(args.iosUrl || args.url || "https://apps.apple.com").trim();
+    const androidUrl = args.androidUrl ? String(args.androidUrl).trim() : "";
+    const fallbackUrl = String(args.url || iosUrl).trim();
     const channel = args.channel === "tiktok" ? "tiktok" : "instagram";
     const postId = args.postId ? String(args.postId) : null;
     const activate = args.activate !== false;
@@ -118,9 +128,9 @@ function handleToolCall(
         postId,
         contactId: null,
         label: flowName,
-        iosUrl: url,
-        androidUrl: "",
-        fallbackUrl: url,
+        iosUrl,
+        androidUrl,
+        fallbackUrl,
         clicks: 0,
         createdAt: now,
       })
