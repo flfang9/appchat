@@ -73,26 +73,32 @@ export default function SettingsPage() {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [showMetaDetails, setShowMetaDetails] = useState(false);
   const [showTikTokDetails, setShowTikTokDetails] = useState(false);
+  const [showAgentDetails, setShowAgentDetails] = useState(true);
+  const [agentWebhookUrl, setAgentWebhookUrl] = useState("");
+  const [agentSaving, setAgentSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
 
   const loadSettings = async () => {
-    const [igRes, ttRes, accRes] = await Promise.all([
+    const [igRes, ttRes, accRes, agentRes] = await Promise.all([
       fetch("/api/settings/instagram"),
       fetch("/api/settings/tiktok"),
       fetch("/api/settings/accounts"),
+      fetch("/api/settings/agent"),
     ]);
     const json: SettingsPayload = await igRes.json();
     const ttJson = await ttRes.json();
     const accJson = await accRes.json();
+    const agentJson = await agentRes.json();
     setData(json);
     setAccountId(json.accountId || "");
     setVerifyToken(json.verifyToken || "flowchat-verify-token");
     setTtData(ttJson);
     setTtBusinessId(ttJson.businessId || "");
     setAccounts(accJson.accounts || []);
+    setAgentWebhookUrl(agentJson.agentWebhookUrl || "");
     if (typeof window !== "undefined") {
       setOrigin(window.location.origin);
     }
@@ -104,7 +110,8 @@ export default function SettingsPage() {
       fetch("/api/settings/instagram").then((r) => r.json()),
       fetch("/api/settings/tiktok").then((r) => r.json()),
       fetch("/api/settings/accounts").then((r) => r.json()),
-    ]).then(([json, ttJson, accJson]) => {
+      fetch("/api/settings/agent").then((r) => r.json()),
+    ]).then(([json, ttJson, accJson, agentJson]) => {
       if (cancelled) return;
       setData(json);
       setAccountId(json.accountId || "");
@@ -112,6 +119,7 @@ export default function SettingsPage() {
       setTtData(ttJson);
       setTtBusinessId(ttJson.businessId || "");
       setAccounts(accJson.accounts || []);
+      setAgentWebhookUrl(agentJson.agentWebhookUrl || "");
       if (typeof window !== "undefined") {
         setOrigin(window.location.origin);
       }
@@ -745,6 +753,125 @@ export default function SettingsPage() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+
+        {/* Agent Intelligence & MCP (12 Tools) */}
+        <div className="rounded-xl bg-white border border-zinc-200/80 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowAgentDetails((v) => !v)}
+            className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-zinc-50 transition-colors"
+          >
+            <div>
+              <div className="text-xs font-semibold text-zinc-950">
+                Agent Intelligence &amp; MCP Server (12 Tools)
+              </div>
+              <div className="text-[11px] text-zinc-400">
+                Connect Claude Code, Cursor, or custom AI agents for 1:1 DM reading, signal detection, memory &amp; replies
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-zinc-400 transition-transform ${
+                showAgentDetails ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+
+          {showAgentDetails && (
+            <div className="px-5 pb-5 pt-2 border-t border-zinc-100 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-zinc-500">
+                    Streamable HTTP MCP Endpoint
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <code className="flex-1 bg-zinc-50 border border-zinc-200/80 rounded-lg px-2.5 py-2 font-mono text-[11px] text-zinc-800 truncate">
+                      {`${origin}/api/mcp`}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => copyText("mcp", `${origin}/api/mcp`)}
+                      className="p-2 rounded-lg border border-zinc-200 hover:bg-zinc-50"
+                    >
+                      {copiedField === "mcp" ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 text-zinc-500" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-zinc-500">
+                    Outbound Agent Event Webhook (Real-time 1:1 DMs)
+                  </div>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setAgentSaving(true);
+                      const res = await fetch("/api/settings/agent", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ agentWebhookUrl }),
+                      });
+                      const json = await res.json();
+                      setAgentSaving(false);
+                      setFeedback(
+                        res.ok
+                          ? {
+                              type: "success",
+                              text: agentWebhookUrl
+                                ? "Agent webhook saved — inbound 1:1 DMs will now stream to your agent."
+                                : "Agent webhook cleared.",
+                            }
+                          : { type: "error", text: json.error || "Save failed" }
+                      );
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      value={agentWebhookUrl}
+                      onChange={(e) => setAgentWebhookUrl(e.target.value)}
+                      placeholder="https://your-agent.example.com/webhooks/appchat"
+                      className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs font-mono text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                    />
+                    <button
+                      type="submit"
+                      disabled={agentSaving}
+                      className="px-3 py-2 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-medium transition-colors"
+                    >
+                      {agentSaving ? "Saving…" : "Save"}
+                    </button>
+                  </form>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "list_conversations",
+                  "get_thread",
+                  "search_messages",
+                  "get_conversation_insights",
+                  "send_dm",
+                  "update_contact",
+                  "list_flows",
+                  "create_campaign",
+                  "get_revenue",
+                  "top_posts",
+                  "export_contacts",
+                  "simulate_inbound",
+                ].map((tool) => (
+                  <span
+                    key={tool}
+                    className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 font-mono text-[10px]"
+                  >
+                    {tool}
+                  </span>
+                ))}
+              </div>
             </div>
           )}
         </div>

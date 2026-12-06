@@ -15,6 +15,7 @@ import {
   matchesTrigger,
   pickPublicReply,
 } from "./rules";
+import { classifyMessageSignals, dispatchAgentWebhook } from "./intelligence";
 import type {
   AbSplitNodeData,
   ActionNodeData,
@@ -259,6 +260,22 @@ export function runSimulation(input: SimulateInput): SimulationResult {
       .set({ lastActiveAt: now })
       .where(eq(contacts.id, contact.id))
       .run();
+
+    dispatchAgentWebhook({
+      event: "inbound.unmatched_message",
+      channel: contact.channel,
+      eventType: input.eventType,
+      signals: classifyMessageSignals(input.text),
+      contact: {
+        id: contact.id,
+        name: `${contact.firstName} ${contact.lastName}`.trim(),
+        username: contact.username,
+        tags: contact.tags,
+        customFields: contact.customFields,
+      },
+      message: userMsg,
+      matchedFlowId: null,
+    });
 
     return {
       matchedFlowId: null,
@@ -586,6 +603,24 @@ export function runSimulation(input: SimulateInput): SimulationResult {
       createdAt: finishedAt,
     })
     .run();
+
+  dispatchAgentWebhook({
+    event: "inbound.message",
+    channel: contact.channel,
+    eventType: input.eventType,
+    signals: classifyMessageSignals(input.text),
+    contact: {
+      id: contact.id,
+      name: `${contact.firstName} ${contact.lastName}`.trim(),
+      username: contact.username,
+      tags: contact.tags,
+      customFields: contact.customFields,
+    },
+    message: userMsg,
+    matchedFlowId: targetFlow.id,
+    matchedFlowName: targetFlow.name,
+    botReplies: generatedMessages.filter((m) => m.sender === "bot"),
+  });
 
   return {
     matchedFlowId: targetFlow.id,

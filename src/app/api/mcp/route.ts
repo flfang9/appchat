@@ -1,21 +1,162 @@
 import crypto from "node:crypto";
-import { desc } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import {
   attributionEvents,
   contacts,
   flows,
+  messages,
   smartLinks,
 } from "@/db/schema";
-import { formatCurrency } from "@/lib/attribution";
-import { serializeContact } from "@/lib/serializers";
+import { serializeContact, serializeFlow, serializeMessage } from "@/lib/serializers";
+import {
+  buildAllThreadSummaries,
+  classifyMessageSignals,
+  computeMetaWindow,
+  getInboxIntelligenceReport,
+} from "@/lib/intelligence";
+import { getInstagramConfig, sendInstagramDM } from "@/lib/instagram";
+import { runSimulation } from "@/lib/engine";
 
 const MCP_TOOLS = [
+  // ── 1:1 Messaging Intelligence Tools ─────────────────────────────────────
+  {
+    name: "list_conversations",
+    description:
+      "List 1:1 DM conversations with unread/needs-reply status, Meta 24-hour window countdown, detected buyer/support signals, LTV, tags, and last message preview.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        needsReply: {
+          type: "boolean",
+          description: "If true, only return conversations where the last message was from the user",
+        },
+        windowOpenOnly: {
+          type: "boolean",
+          description: "If true, only return contacts inside an active 24h Meta reply window",
+        },
+        tag: { type: "string", description: "Optional tag filter (e.g. paid-subscriber, vip)" },
+        channel: { type: "string", enum: ["instagram", "tiktok"] },
+        limit: { type: "number", description: "Max conversations to return (default 25)" },
+      },
+    },
+  },
+  {
+    name: "get_thread",
+    description:
+      "Get the complete 1:1 conversation history, CRM profile, custom memory fields, detected signals, Meta 24h window status, and attributed mobile app revenue/events for a single contact.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contactId: { type: "string", description: "Contact ID" },
+        username: {
+          type: "string",
+          description: 'Contact handle (e.g. "@alex" or "alex") if contactId is unknown',
+        },
+      },
+    },
+  },
+  {
+    name: "search_messages",
+    description:
+      'Full-text search across all 1:1 DMs and comments (e.g. find everyone asking about "android", "price", "bug", or "cancel").',
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search term or phrase" },
+        sender: {
+          type: "string",
+          enum: ["user", "bot", "agent"],
+          description: "Optional sender filter",
+        },
+        channel: { type: "string", enum: ["instagram", "tiktok"] },
+        limit: { type: "number", description: "Max matching messages (default 30)" },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "get_conversation_insights",
+    description:
+      "Analyze all 1:1 DM conversations to surface top recurring topics/objections (pricing, bugs, Android requests, feature requests, churn risk, buying intent), expiring 24h Meta windows, and high-LTV leads waiting for a reply.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "send_dm",
+    description:
+      "Send a 1:1 DM to a contact. Optionally attach a tracked URL button (auto-minted into a per-contact /l/[code] attribution link). Delivers live via Instagram API if connected and persists to SQLite.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contactId: { type: "string", description: "Target contact ID" },
+        username: {
+          type: "string",
+          description: "Target @username (alternative to contactId)",
+        },
+        text: { type: "string", description: "1:1 message text to send" },
+        buttonLabel: {
+          type: "string",
+          description: "Optional CTA button label (e.g. Download on App Store)",
+        },
+        buttonUrl: {
+          type: "string",
+          description: "Optional URL for the CTA button (auto-wrapped in a tracked /l/[code] link)",
+        },
+        force: {
+          type: "boolean",
+          description: "Send even if the 24h Meta window appears closed (default false)",
+        },
+      },
+      required: ["text"],
+    },
+  },
+  {
+    name: "update_contact",
+    description:
+      "Update 1:1 agent memory on a contact: add/remove tags (e.g. high-intent, bug-report, android-waitlist) and merge structured custom fields (e.g. intent, objection, summary, draft_reply, next_step).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contactId: { type: "string", description: "Contact ID" },
+        username: { type: "string", description: "Alternative @username lookup" },
+        addTags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Tags to add to the contact",
+        },
+        removeTags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Tags to remove from the contact",
+        },
+        customFields: {
+          type: "object",
+          description: "Key-value memory fields to merge onto the contact",
+        },
+      },
+    },
+  },
+
+  // ── Campaign, Automation & Mobile Revenue Attribution Tools ──────────────
+  {
+    name: "list_flows",
+    description:
+      "List all Instagram & TikTok automation flows with status, trigger keywords, and execution counts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["active", "draft"] },
+      },
+    },
+  },
   {
     name: "create_campaign",
     description:
-      "Create and activate an Instagram or TikTok Comment-to-DM (or DM keyword) campaign with 3 anti-spam rotating public replies, typo-tolerant fuzzy matching, 24h cooldown, and a tracked smart app link.",
+      "Create and activate an Instagram or TikTok Comment-to-DM campaign with 3 anti-spam rotating public replies, typo-tolerant fuzzy matching, 24h cooldown, and a tracked OS-aware smart app link.",
     inputSchema: {
       type: "object",
       properties: {
@@ -54,7 +195,7 @@ const MCP_TOOLS = [
           description: "Set flow status to active immediately (default true)",
         },
       },
-      required: ["keyword", "url"],
+      required: ["keyword"],
     },
   },
   {
@@ -65,7 +206,7 @@ const MCP_TOOLS = [
       type: "object",
       properties: {
         postId: { type: "string", description: "Filter by post/Reel ID" },
-        flowId: { type: "string", description: "Filter by FlowChat flow ID" },
+        flowId: { type: "string", description: "Filter by flow ID" },
         days: {
           type: "number",
           description: "Lookback window in days (default 30)",
@@ -87,7 +228,7 @@ const MCP_TOOLS = [
   {
     name: "export_contacts",
     description:
-      "Export CRM contacts with handles, tags, and attributed LTV (filterable by tag such as paid-subscriber, trial-started, or vip).",
+      "Export CRM contacts with handles, tags, custom fields, and attributed LTV.",
     inputSchema: {
       type: "object",
       properties: {
@@ -97,13 +238,374 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "simulate_inbound",
+    description:
+      "Simulate an inbound Instagram/TikTok comment or DM locally to test flows and see the exact bot replies and execution trace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contactId: { type: "string", description: "Contact ID" },
+        eventType: {
+          type: "string",
+          enum: ["comment", "dm", "story_reply", "tt_comment", "tt_dm"],
+        },
+        text: { type: "string", description: "Inbound comment or DM text" },
+        flowId: { type: "string", description: "Optional specific flow ID to test" },
+      },
+      required: ["contactId", "eventType", "text"],
+    },
+  },
 ];
 
-function handleToolCall(
+function findContactRow(args: Record<string, unknown>) {
+  if (args.contactId) {
+    return db
+      .select()
+      .from(contacts)
+      .where(eq(contacts.id, String(args.contactId)))
+      .get();
+  }
+  if (args.username) {
+    const raw = String(args.username).trim().toLowerCase();
+    const withAt = raw.startsWith("@") ? raw : `@${raw}`;
+    const all = db.select().from(contacts).all();
+    return all.find(
+      (c) =>
+        c.username.toLowerCase() === withAt ||
+        c.username.toLowerCase().replace(/^@/, "") === raw.replace(/^@/, "")
+    );
+  }
+  return undefined;
+}
+
+async function handleToolCall(
   name: string,
   args: Record<string, unknown>,
   origin: string
-): unknown {
+): Promise<unknown> {
+  if (name === "list_conversations") {
+    const needsReply = args.needsReply === true;
+    const windowOpenOnly = args.windowOpenOnly === true;
+    const tag = args.tag ? String(args.tag).toLowerCase() : null;
+    const channel = args.channel ? String(args.channel) : null;
+    const limit = Number(args.limit) || 25;
+
+    let list = buildAllThreadSummaries().map((t) => ({
+      contactId: t.contactId,
+      name: t.name,
+      username: t.username,
+      channel: t.channel,
+      tags: t.tags,
+      ltvUsd: t.ltvUsd,
+      needsReply: t.needsReply,
+      windowOpen: t.window.windowOpen,
+      hoursRemaining: t.window.hoursRemaining,
+      urgent: t.window.urgent,
+      signals: Array.from(
+        new Set(t.userMessages.flatMap((m) => classifyMessageSignals(m)))
+      ),
+      lastMessage: t.lastMessageText,
+      lastMessageAt: t.lastMessageAt,
+    }));
+
+    if (needsReply) list = list.filter((c) => c.needsReply);
+    if (windowOpenOnly) list = list.filter((c) => c.windowOpen);
+    if (tag) list = list.filter((c) => c.tags.some((x) => x.toLowerCase() === tag));
+    if (channel) list = list.filter((c) => c.channel === channel);
+
+    return {
+      count: Math.min(list.length, limit),
+      totalMatching: list.length,
+      conversations: list.slice(0, limit),
+    };
+  }
+
+  if (name === "get_thread") {
+    const row = findContactRow(args);
+    if (!row) {
+      return { error: "Contact not found. Provide a valid contactId or username." };
+    }
+    const contact = serializeContact(row);
+    const thread = db
+      .select()
+      .from(messages)
+      .where(eq(messages.contactId, contact.id))
+      .orderBy(asc(messages.createdAt))
+      .all()
+      .map(serializeMessage);
+
+    const userMsgs = thread.filter((m) => m.sender === "user");
+    const lastUserMsg = userMsgs[userMsgs.length - 1];
+    const window = computeMetaWindow(lastUserMsg?.createdAt ?? null);
+    const signals = Array.from(
+      new Set(userMsgs.flatMap((m) => classifyMessageSignals(m.content)))
+    );
+
+    const events = db
+      .select()
+      .from(attributionEvents)
+      .where(eq(attributionEvents.contactId, contact.id))
+      .orderBy(desc(attributionEvents.createdAt))
+      .all();
+
+    const totalRevenueCents = events.reduce((s, e) => s + e.revenueCents, 0);
+
+    return {
+      contact: {
+        id: contact.id,
+        name: `${contact.firstName} ${contact.lastName}`.trim(),
+        username: contact.username,
+        channel: contact.channel,
+        tags: contact.tags,
+        customFields: contact.customFields,
+        subscribed: contact.subscribed,
+        lastActiveAt: contact.lastActiveAt,
+      },
+      window,
+      needsReply: thread[thread.length - 1]?.sender === "user",
+      signals,
+      attribution: {
+        revenueUsd: Number((totalRevenueCents / 100).toFixed(2)),
+        events: events.map((e) => ({
+          eventType: e.eventType,
+          provider: e.provider,
+          platform: e.platform,
+          revenueUsd: Number((e.revenueCents / 100).toFixed(2)),
+          productId: e.productId,
+          createdAt: e.createdAt,
+        })),
+      },
+      messages: thread.map((m) => ({
+        id: m.id,
+        sender: m.sender,
+        eventType: m.eventType,
+        content: m.content,
+        buttons: m.buttons,
+        createdAt: m.createdAt,
+      })),
+    };
+  }
+
+  if (name === "search_messages") {
+    const query = String(args.query || "").trim().toLowerCase();
+    if (!query) return { error: "query is required" };
+    const sender = args.sender ? String(args.sender) : null;
+    const channel = args.channel ? String(args.channel) : null;
+    const limit = Number(args.limit) || 30;
+
+    const contactMap = new Map(
+      db
+        .select()
+        .from(contacts)
+        .all()
+        .map((c) => [c.id, serializeContact(c)])
+    );
+
+    const matches = db
+      .select()
+      .from(messages)
+      .orderBy(desc(messages.createdAt))
+      .all()
+      .filter((m) => m.content.toLowerCase().includes(query))
+      .filter((m) => (!sender ? true : m.sender === sender))
+      .filter((m) => (!channel ? true : m.channel === channel))
+      .slice(0, limit)
+      .map((m) => {
+        const c = contactMap.get(m.contactId);
+        return {
+          messageId: m.id,
+          contactId: m.contactId,
+          username: c?.username ?? "unknown",
+          name: c ? `${c.firstName} ${c.lastName}`.trim() : "Unknown",
+          sender: m.sender,
+          channel: m.channel,
+          eventType: m.eventType,
+          content: m.content,
+          signals: classifyMessageSignals(m.content),
+          createdAt: m.createdAt,
+        };
+      });
+
+    return {
+      query,
+      count: matches.length,
+      matches,
+    };
+  }
+
+  if (name === "get_conversation_insights") {
+    return getInboxIntelligenceReport();
+  }
+
+  if (name === "send_dm") {
+    const row = findContactRow(args);
+    if (!row) {
+      return { error: "Contact not found. Provide a valid contactId or username." };
+    }
+    const text = String(args.text || "").trim();
+    if (!text) return { error: "text is required" };
+
+    const thread = db
+      .select()
+      .from(messages)
+      .where(eq(messages.contactId, row.id))
+      .orderBy(asc(messages.createdAt))
+      .all();
+    const lastUser = [...thread].reverse().find((m) => m.sender === "user");
+    const window = computeMetaWindow(lastUser?.createdAt ?? null);
+
+    if (!window.windowOpen && args.force !== true && lastUser) {
+      return {
+        ok: false,
+        error:
+          "Meta 24-hour messaging window is closed for this contact. Pass force: true to override locally.",
+        window,
+      };
+    }
+
+    const now = new Date().toISOString();
+    const buttons: { id: string; label: string; type: "url"; url: string }[] = [];
+
+    if (args.buttonUrl) {
+      const rawUrl = String(args.buttonUrl).trim();
+      const code = `fc_${crypto.randomUUID().slice(0, 7)}`;
+      db.insert(smartLinks)
+        .values({
+          code,
+          flowId: null,
+          postId: null,
+          contactId: row.id,
+          label: String(args.buttonLabel || "Open Link"),
+          iosUrl: rawUrl,
+          androidUrl: "",
+          fallbackUrl: rawUrl,
+          clicks: 0,
+          createdAt: now,
+        })
+        .run();
+      buttons.push({
+        id: `btn-${crypto.randomUUID().slice(0, 6)}`,
+        label: String(args.buttonLabel || "Open Link"),
+        type: "url",
+        url: `${origin}/l/${code}`,
+      });
+    }
+
+    let igDelivery: { delivered: boolean; error?: string } | undefined;
+    const cfg = getInstagramConfig();
+    if (row.externalId && cfg.accessToken) {
+      const sent = await sendInstagramDM({
+        recipientId: row.externalId,
+        text,
+        buttons,
+      });
+      igDelivery = { delivered: sent.ok, error: sent.error };
+    }
+
+    const msgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
+    db.insert(messages)
+      .values({
+        id: msgId,
+        contactId: row.id,
+        flowId: null,
+        sender: "agent",
+        channel: row.channel,
+        eventType: "dm",
+        content: text,
+        buttonsJson: JSON.stringify(buttons),
+        createdAt: now,
+      })
+      .run();
+
+    db.update(contacts)
+      .set({ lastActiveAt: now })
+      .where(eq(contacts.id, row.id))
+      .run();
+
+    return {
+      ok: true,
+      messageId: msgId,
+      contactId: row.id,
+      username: row.username,
+      buttons,
+      igDelivery: igDelivery ?? { delivered: false, note: "Saved locally (no live IG account linked)" },
+    };
+  }
+
+  if (name === "update_contact") {
+    const row = findContactRow(args);
+    if (!row) {
+      return { error: "Contact not found. Provide a valid contactId or username." };
+    }
+    const existing = serializeContact(row);
+    const nextTags = new Set(existing.tags);
+    if (Array.isArray(args.addTags)) {
+      for (const t of args.addTags) {
+        const clean = String(t).trim().toLowerCase().replace(/^#/, "");
+        if (clean) nextTags.add(clean);
+      }
+    }
+    if (Array.isArray(args.removeTags)) {
+      for (const t of args.removeTags) {
+        nextTags.delete(String(t).trim().toLowerCase().replace(/^#/, ""));
+      }
+    }
+
+    const nextFields: Record<string, string> = { ...existing.customFields };
+    if (args.customFields && typeof args.customFields === "object") {
+      for (const [k, v] of Object.entries(args.customFields as Record<string, unknown>)) {
+        if (v === null || v === undefined) {
+          delete nextFields[k];
+        } else {
+          nextFields[k] = String(v);
+        }
+      }
+    }
+
+    db.update(contacts)
+      .set({
+        tagsJson: JSON.stringify(Array.from(nextTags)),
+        customFieldsJson: JSON.stringify(nextFields),
+      })
+      .where(eq(contacts.id, row.id))
+      .run();
+
+    return {
+      ok: true,
+      contactId: row.id,
+      username: row.username,
+      tags: Array.from(nextTags),
+      customFields: nextFields,
+    };
+  }
+
+  if (name === "list_flows") {
+    const statusFilter = args.status ? String(args.status) : null;
+    const list = db
+      .select()
+      .from(flows)
+      .orderBy(desc(flows.updatedAt))
+      .all()
+      .map(serializeFlow)
+      .filter((f) => (!statusFilter ? true : f.status === statusFilter))
+      .map((f) => {
+        const trigger = f.nodes.find((n) => n.type === "trigger");
+        return {
+          id: f.id,
+          name: f.name,
+          channel: f.channel,
+          status: f.status,
+          keywords:
+            trigger && "keywords" in trigger.data ? trigger.data.keywords : [],
+          triggerCount: f.triggerCount,
+          completedCount: f.completedCount,
+          updatedAt: f.updatedAt,
+        };
+      });
+    return { count: list.length, flows: list };
+  }
+
   if (name === "create_campaign") {
     const kw = String(args.keyword || "APP").trim().toUpperCase();
     const iosUrl = String(args.iosUrl || args.url || "https://apps.apple.com").trim();
@@ -190,15 +692,15 @@ function handleToolCall(
     ];
 
     const edges = [
-      { id: "me1", source: "mcp-trig", target: "mcp-tag", animated: true },
-      { id: "me2", source: "mcp-tag", target: "mcp-msg", animated: true },
+      { id: "e-mcp-1", source: "mcp-trig", target: "mcp-tag", animated: true },
+      { id: "e-mcp-2", source: "mcp-tag", target: "mcp-msg", animated: true },
     ];
 
     db.insert(flows)
       .values({
         id: flowId,
         name: flowName,
-        description: `Created via MCP · Comment ${kw} → Tracked link ${trackedUrl}`,
+        description: `Created via MCP · keyword "${kw}" → ${iosUrl}`,
         channel,
         status: activate ? "active" : "draft",
         nodesJson: JSON.stringify(nodes),
@@ -216,28 +718,27 @@ function handleToolCall(
       name: flowName,
       status: activate ? "active" : "draft",
       keyword: kw,
-      smartLinkCode: linkCode,
-      smartLinkUrl: trackedUrl,
+      channel,
+      postId,
+      trackedUrl,
       editorUrl: `${origin}/flows/${flowId}`,
     };
   }
 
   if (name === "get_revenue") {
+    const days = Number(args.days) || 30;
+    const cutoff = Date.now() - days * 86400000;
     const postId = args.postId ? String(args.postId) : null;
     const flowId = args.flowId ? String(args.flowId) : null;
-    const days = typeof args.days === "number" ? args.days : 30;
-    const cutoff = Date.now() - days * 86400 * 1000;
 
     const events = db
       .select()
       .from(attributionEvents)
+      .orderBy(desc(attributionEvents.createdAt))
       .all()
-      .filter((e) => {
-        if (new Date(e.createdAt).getTime() < cutoff) return false;
-        if (postId && e.postId !== postId) return false;
-        if (flowId && e.flowId !== flowId) return false;
-        return true;
-      });
+      .filter((e) => new Date(e.createdAt).getTime() >= cutoff)
+      .filter((e) => (!postId ? true : e.postId === postId))
+      .filter((e) => (!flowId ? true : e.flowId === flowId));
 
     const clicks = events.filter((e) => e.eventType === "click").length;
     const installs = events.filter((e) => e.eventType === "install").length;
@@ -252,13 +753,14 @@ function handleToolCall(
       installs,
       trials,
       purchases,
-      revenueCents,
-      revenueFormatted: formatCurrency(revenueCents),
+      revenueUsd: Number((revenueCents / 100).toFixed(2)),
+      trialToPaidRatePct:
+        trials > 0 ? Math.min(100, Math.round((purchases / trials) * 100)) : 0,
     };
   }
 
   if (name === "top_posts") {
-    const limit = typeof args.limit === "number" ? args.limit : 10;
+    const limit = Number(args.limit) || 10;
     const allFlows = db.select().from(flows).all();
     const flowMap = new Map(allFlows.map((f) => [f.id, f.name]));
     const events = db.select().from(attributionEvents).all();
@@ -298,46 +800,84 @@ function handleToolCall(
     const ranked = Array.from(groups.values())
       .sort((a, b) => b.revenueCents - a.revenueCents)
       .slice(0, limit)
-      .map((r) => ({ ...r, revenueFormatted: formatCurrency(r.revenueCents) }));
+      .map((p) => ({
+        postId: p.postId,
+        flowName: p.flowName,
+        clicks: p.clicks,
+        installs: p.installs,
+        trials: p.trials,
+        purchases: p.purchases,
+        revenueUsd: Number((p.revenueCents / 100).toFixed(2)),
+      }));
 
-    return { posts: ranked };
+    return { count: ranked.length, posts: ranked };
   }
 
   if (name === "export_contacts") {
     const tag = args.tag ? String(args.tag).toLowerCase() : null;
     const channel = args.channel ? String(args.channel) : null;
-    const limit = typeof args.limit === "number" ? args.limit : 50;
+    const limit = Number(args.limit) || 50;
 
-    const rows = db
+    const list = db
       .select()
       .from(contacts)
       .orderBy(desc(contacts.lastActiveAt))
       .all()
       .map(serializeContact)
-      .filter((c) => {
-        if (tag && !c.tags.some((t) => t.toLowerCase() === tag)) return false;
-        if (channel && c.channel !== channel) return false;
-        return true;
-      })
-      .slice(0, limit);
+      .filter((c) => (!channel ? true : c.channel === channel))
+      .filter((c) => (!tag ? true : c.tags.some((t) => t.toLowerCase() === tag)))
+      .slice(0, limit)
+      .map((c) => ({
+        id: c.id,
+        name: `${c.firstName} ${c.lastName}`.trim(),
+        username: c.username,
+        channel: c.channel,
+        tags: c.tags,
+        ltvUsd: Number(c.customFields.ltv_usd || 0),
+        customFields: c.customFields,
+        lastActiveAt: c.lastActiveAt,
+      }));
 
-    return { count: rows.length, contacts: rows };
+    return { count: list.length, contacts: list };
+  }
+
+  if (name === "simulate_inbound") {
+    const contactId = String(args.contactId || "");
+    const eventType = String(args.eventType || "dm") as
+      | "comment"
+      | "dm"
+      | "story_reply"
+      | "tt_comment"
+      | "tt_dm";
+    const text = String(args.text || "");
+    const flowId = args.flowId ? String(args.flowId) : undefined;
+    return runSimulation({
+      contactId,
+      eventType,
+      text,
+      flowId,
+      publicBaseUrl: origin,
+    });
   }
 
   throw new Error(`Unknown MCP tool: ${name}`);
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const origin = new URL(request.url).origin;
   return NextResponse.json({
-    name: "flowchat-mcp",
-    version: "1.0.0",
-    protocol: "MCP JSON-RPC 2.0 (Streamable HTTP)",
-    tools: MCP_TOOLS.map((t) => t.name),
+    name: "appchat-mcp",
+    version: "2.0.0",
+    protocol: "JSON-RPC 2.0 (Streamable HTTP MCP)",
+    endpoint: `${origin}/api/mcp`,
+    toolCount: MCP_TOOLS.length,
+    tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
   });
 }
 
 export async function POST(request: Request) {
-  let rpc: {
+  const origin = new URL(request.url).origin;
+  let body: {
     jsonrpc?: string;
     id?: string | number | null;
     method?: string;
@@ -345,7 +885,7 @@ export async function POST(request: Request) {
   };
 
   try {
-    rpc = await request.json();
+    body = await request.json();
   } catch {
     return NextResponse.json(
       { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
@@ -353,37 +893,33 @@ export async function POST(request: Request) {
     );
   }
 
-  const id = rpc.id ?? null;
-  const method = rpc.method || "";
+  const id = body.id ?? null;
 
-  if (method === "initialize") {
-    return NextResponse.json({
-      jsonrpc: "2.0",
-      id,
-      result: {
-        protocolVersion: "2024-11-05",
-        serverInfo: { name: "flowchat-mcp", version: "1.0.0" },
-        capabilities: { tools: {} },
-      },
-    });
-  }
+  try {
+    if (body.method === "initialize") {
+      return NextResponse.json({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: "2024-11-05",
+          capabilities: { tools: {} },
+          serverInfo: { name: "appchat-mcp", version: "2.0.0" },
+        },
+      });
+    }
 
-  if (method === "tools/list") {
-    return NextResponse.json({
-      jsonrpc: "2.0",
-      id,
-      result: { tools: MCP_TOOLS },
-    });
-  }
+    if (body.method === "tools/list") {
+      return NextResponse.json({
+        jsonrpc: "2.0",
+        id,
+        result: { tools: MCP_TOOLS },
+      });
+    }
 
-  if (method === "tools/call") {
-    const params = rpc.params || {};
-    const toolName = String(params.name || "");
-    const toolArgs = (params.arguments || {}) as Record<string, unknown>;
-    const origin = new URL(request.url).origin;
-
-    try {
-      const output = handleToolCall(toolName, toolArgs, origin);
+    if (body.method === "tools/call") {
+      const toolName = String(body.params?.name || "");
+      const toolArgs = (body.params?.arguments || {}) as Record<string, unknown>;
+      const output = await handleToolCall(toolName, toolArgs, origin);
       return NextResponse.json({
         jsonrpc: "2.0",
         id,
@@ -391,21 +927,21 @@ export async function POST(request: Request) {
           content: [{ type: "text", text: JSON.stringify(output, null, 2) }],
         },
       });
-    } catch (err) {
-      return NextResponse.json({
-        jsonrpc: "2.0",
-        id,
-        error: {
-          code: -32602,
-          message: err instanceof Error ? err.message : "Tool execution failed",
-        },
-      });
     }
-  }
 
-  return NextResponse.json({
-    jsonrpc: "2.0",
-    id,
-    error: { code: -32601, message: `Method not found: ${method}` },
-  });
+    return NextResponse.json({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: `Method not found: ${body.method}` },
+    });
+  } catch (err) {
+    return NextResponse.json({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32000,
+        message: err instanceof Error ? err.message : "Tool execution failed",
+      },
+    });
+  }
 }

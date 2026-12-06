@@ -78,9 +78,11 @@ POST https://<your-domain>/api/webhooks/mobile
 ```
 AppChat natively parses Adapty, RevenueCat, Superwall, and custom JSON payloads and attributes installs, trials, and revenue back to the exact commenter, flow, and post.
 
-## Using the MCP Server (Claude Code / Cursor)
+## 1:1 Messaging Intelligence for AI Agents (MCP + Webhooks)
 
-Point your MCP client at `http://localhost:3000/api/mcp`:
+AppChat ships with a **12-tool MCP server** (`/api/mcp`), a zero-dependency **stdio bridge** (`bin/appchat-mcp.mjs`), and **real-time outbound Agent Webhooks** (`AGENT_WEBHOOK_URL` or `/settings`) so AI agents can read, search, analyze, tag, and reply to 1:1 Instagram & TikTok DMs with full revenue context.
+
+### Connect via Streamable HTTP MCP (Claude Code / Cursor)
 ```json
 {
   "mcpServers": {
@@ -91,7 +93,22 @@ Point your MCP client at `http://localhost:3000/api/mcp`:
 }
 ```
 
-Available tools: `create_campaign`, `get_revenue`, `top_posts`, `export_contacts`.
+### Or via Stdio Bridge (Claude Desktop / Local Agents)
+```json
+{
+  "mcpServers": {
+    "appchat": {
+      "command": "node",
+      "args": ["/path/to/flowchat/bin/appchat-mcp.mjs"],
+      "env": { "APPCHAT_URL": "http://localhost:3000" }
+    }
+  }
+}
+```
+
+### All 12 MCP Tools
+- **1:1 Messaging Intelligence:** `list_conversations`, `get_thread`, `search_messages`, `get_conversation_insights`, `send_dm`, `update_contact`
+- **Campaigns & Revenue Attribution:** `list_flows`, `create_campaign`, `get_revenue`, `top_posts`, `export_contacts`, `simulate_inbound`
 
 ---
 
