@@ -1,4 +1,5 @@
 import type { ContactRecord, MessageRecord } from "./types";
+import type { PostContext } from "./post-automation";
 import { interpolate } from "./rules";
 
 export interface DynamicReplyInput {
@@ -7,6 +8,7 @@ export interface DynamicReplyInput {
   systemPrompt?: string;
   fallbackText?: string;
   tone?: string;
+  postContext?: PostContext | null;
 }
 
 export async function generateDynamicAiReply(
@@ -23,10 +25,28 @@ export async function generateDynamicAiReply(
     .map((m) => `${m.sender === "user" ? input.contact.username : "You"}: ${m.content}`)
     .join("\n");
 
+  const postContextBlock = input.postContext
+    ? [
+        "Video/Post Context the contact came from:",
+        input.postContext.topic ? `- Topic: ${input.postContext.topic}` : "",
+        input.postContext.hook ? `- Hook: ${input.postContext.hook}` : "",
+        input.postContext.appName ? `- App/Product: ${input.postContext.appName}` : "",
+        input.postContext.caption
+          ? `- Caption: ${input.postContext.caption.slice(0, 400)}`
+          : "",
+        input.postContext.transcript
+          ? `- Transcript: ${input.postContext.transcript.slice(0, 500)}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : "";
+
   const system = [
     input.systemPrompt ||
       "You are a concise, friendly mobile app founder replying 1:1 in Instagram/TikTok DMs. Keep replies under 2 short sentences, natural, human, never spammy or robotic.",
     input.tone ? `Tone: ${input.tone}` : "",
+    postContextBlock,
     `Contact: ${input.contact.firstName} (${input.contact.username}), tags: [${input.contact.tags.join(", ")}], memory: ${JSON.stringify(input.contact.customFields)}`,
   ]
     .filter(Boolean)

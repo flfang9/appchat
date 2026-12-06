@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![MCP Tools](https://img.shields.io/badge/MCP_Tools-16-10B981)](./src/app/api/mcp/route.ts)
+[![MCP Tools](https://img.shields.io/badge/MCP_Tools-18-10B981)](./src/app/api/mcp/route.ts)
 
 Self-hosted, local-first DM automation and 1:1 conversational intelligence for creators, indie hackers, and subscription mobile apps. Run Comment-to-DM funnels with built-in anti-ban guardrails, let AI agents read and reply to 1:1 DMs over MCP, and attribute real App Store / Play Store installs, trials, and MRR back to every Reel, TikTok, and keyword — with zero monthly SaaS tax.
 
@@ -29,7 +29,7 @@ Built-in account safety and deliverability primitives:
 
 ### 2. 1:1 Messaging Intelligence for AI Agents
 Give Claude Code, Cursor, Claude Desktop, or custom agents full read/write access to your 1:1 Instagram & TikTok inbox:
-- **16-tool Streamable HTTP MCP Server (`/api/mcp`)** implementing JSON-RPC 2.0.
+- **18-tool Streamable HTTP MCP Server (`/api/mcp`)** implementing JSON-RPC 2.0 (including `build_post_automation` & `bind_post_to_flow` for upcoming/live video scripts).
 - **Zero-dependency stdio bridge (`bin/appchat-mcp.mjs`)** for local desktop/CLI MCP clients.
 - **Real-time outbound Agent Webhooks (`AGENT_WEBHOOK_URL`)** pushing inbound DMs, comments, and thread context to your agent backend as they arrive.
 - **BYOK OpenAI / Anthropic dynamic replies** (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`) for context-aware 1:1 AI replies and drafts, with automatic fallback to Spintax templates when keys are unset.
@@ -157,14 +157,14 @@ Uses the bundled zero-dependency Node bridge at `bin/appchat-mcp.mjs`:
    - View all Instagram and TikTok threads with Meta's 24-hour messaging window countdown, contact tags, custom fields, and attributed revenue.
    - Reply manually, use **BYOK AI Smart Replies / Drafts**, or pause automation per contact.
 
-4. **Control Everything via AI Agents (16 MCP Tools):**
+4. **Control Everything via AI Agents (18 MCP Tools):**
    Once connected to Claude Code, Cursor, or Claude Desktop, you can manage campaigns and 1:1 DMs in natural language (e.g. *"Show me unanswered DMs with buying intent, draft warm replies, and report revenue by top Reel"*):
 
 | Category | Tools |
 | --- | --- |
 | **1:1 Messaging Intelligence & Replies** | `list_conversations`, `get_thread`, `search_messages`, `get_conversation_insights`, `send_dm`, `draft_reply`, `update_contact` |
 | **Anti-Ban Safety & Human/Agent Takeover** | `get_safety_status`, `set_safety_policy`, `pause_contact_automation` |
-| **Campaigns, Attribution & Simulation** | `list_flows`, `create_campaign`, `get_revenue`, `top_posts`, `export_contacts`, `simulate_inbound` |
+| **Campaigns, Post Context & Attribution** | `list_flows`, `create_campaign`, `build_post_automation`, `bind_post_to_flow`, `get_revenue`, `top_posts`, `export_contacts`, `simulate_inbound` |
 
 ---
 

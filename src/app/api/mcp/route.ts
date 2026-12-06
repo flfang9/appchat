@@ -26,6 +26,13 @@ import {
   setSafetyPolicy,
 } from "@/lib/safety";
 import { generateDynamicAiReply } from "@/lib/ai-reply";
+import {
+  buildPostAutomationGraph,
+  type PostAutomationGoal,
+  type PostAutomationStatus,
+  type PostAutomationTone,
+  type PostContext,
+} from "@/lib/post-automation";
 import { interpolate } from "@/lib/rules";
 
 const MCP_TOOLS = [
@@ -253,6 +260,11 @@ const MCP_TOOLS = [
           type: "string",
           description: "Optional Instagram media_id or TikTok video_id",
         },
+        postContext: {
+          type: "object",
+          description:
+            "Optional post context ({ status, postId, postUrl, topic, hook, caption, transcript, goal, appName }) stored on the trigger node for AI replies",
+        },
         dmText: {
           type: "string",
           description: "Optional custom DM copy (supports {{first_name}} and {Spintax|Variants})",
@@ -268,6 +280,91 @@ const MCP_TOOLS = [
         },
       },
       required: ["keyword"],
+    },
+  },
+  {
+    name: "build_post_automation",
+    description:
+      'Build a complete, context-aware DM automation from an upcoming ("coming up next") or live video/post. Auto-extracts the trigger keyword from caption/transcript if omitted, tailors rotating public replies and warm opener copy to the video hook/topic, stores postContext for 1:1 AI replies, and mints a tracked /l/[code] link.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        postStatus: {
+          type: "string",
+          enum: ["upcoming", "live"],
+          description:
+            'Defaults to "upcoming" when postId is omitted, or "live" when postId is provided',
+        },
+        postId: {
+          type: "string",
+          description:
+            "Optional IG media_id or TikTok video_id (omit for upcoming videos, bind later with bind_post_to_flow)",
+        },
+        postUrl: { type: "string", description: "Optional public URL of the post/Reel/TikTok" },
+        postTitle: { type: "string", description: "Short title of the video/post" },
+        topic: { type: "string", description: "Topic or angle of the video" },
+        hook: { type: "string", description: "Opening hook line of the video" },
+        caption: { type: "string", description: "Full or draft post caption" },
+        transcript: {
+          type: "string",
+          description: "Video script or transcript for keyword extraction and 1:1 AI Q&A context",
+        },
+        keyword: {
+          type: "string",
+          description:
+            'Optional trigger keyword; auto-extracted from caption/transcript CTA (e.g. comment "START") if omitted',
+        },
+        appName: { type: "string", description: "Optional app or product name" },
+        channel: {
+          type: "string",
+          enum: ["instagram", "tiktok"],
+          description: "Target channel (default instagram)",
+        },
+        goal: {
+          type: "string",
+          enum: ["app_download", "waitlist", "coaching_qualify", "lead_magnet"],
+          description:
+            'Funnel goal (default "app_download"; "coaching_qualify" builds a multi-branch Canvas qualification + AI Q&A funnel)',
+        },
+        iosUrl: { type: "string", description: "iOS App Store or primary CTA URL" },
+        androidUrl: { type: "string", description: "Optional Android Play Store URL" },
+        url: { type: "string", description: "Fallback or primary CTA URL" },
+        tone: {
+          type: "string",
+          enum: ["casual", "founder", "direct"],
+          description: "DM copy tone (default casual)",
+        },
+        warmOpener: {
+          type: "boolean",
+          description: "Use anti-ban 2-step linkless warm opener (default true)",
+        },
+        publishNow: {
+          type: "boolean",
+          description:
+            'Activate immediately (defaults to true for "live" posts, false/draft for "upcoming" posts)',
+        },
+      },
+    },
+  },
+  {
+    name: "bind_post_to_flow",
+    description:
+      'Bind a real published Instagram/TikTok postId (and optional postUrl) to a pre-built "upcoming" automation flow, update its tracked smart link, and activate it in one step.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        flowId: { type: "string", description: "Target flow ID" },
+        postId: {
+          type: "string",
+          description: "Published Instagram media_id or TikTok video_id",
+        },
+        postUrl: { type: "string", description: "Optional public URL of the published post" },
+        activate: {
+          type: "boolean",
+          description: "Set flow status to active (default true)",
+        },
+      },
+      required: ["flowId", "postId"],
     },
   },
   {
@@ -670,11 +767,31 @@ async function handleToolCall(
       .all()
       .map(serializeMessage);
 
+    // Resolve postContext from the contact's most recent flow (if any)
+    let postContext: PostContext | null = null;
+    const recentFlowId = [...thread].reverse().find((m) => m.flowId)?.flowId;
+    if (recentFlowId) {
+      const flowRow = db
+        .select()
+        .from(flows)
+        .where(eq(flows.id, recentFlowId))
+        .get();
+      if (flowRow) {
+        const parsedFlow = serializeFlow(flowRow);
+        const trig = parsedFlow.nodes.find((n) => n.type === "trigger");
+        const ctx = trig?.data?.postContext as PostContext | undefined;
+        if (ctx && typeof ctx === "object") {
+          postContext = ctx;
+        }
+      }
+    }
+
     const draft = await generateDynamicAiReply({
       contact,
       recentMessages: thread,
       systemPrompt: args.systemPrompt ? String(args.systemPrompt) : undefined,
       tone: args.tone ? String(args.tone) : undefined,
+      postContext,
     });
 
     if (args.saveDraft === true) {
@@ -771,6 +888,10 @@ async function handleToolCall(
     const fallbackUrl = String(args.url || iosUrl).trim();
     const channel = args.channel === "tiktok" ? "tiktok" : "instagram";
     const postId = args.postId ? String(args.postId) : null;
+    const rawPostContext =
+      args.postContext && typeof args.postContext === "object"
+        ? (args.postContext as Record<string, unknown>)
+        : null;
     const activate = args.activate !== false;
     const now = new Date().toISOString();
 
@@ -824,6 +945,8 @@ async function handleToolCall(
                 "{Check your DMs|Just DM'd you} — let me know what you think!",
               ],
               publicReply: "Just sent a quick DM! Check your inbox ✨",
+              ...(postId ? { postId } : {}),
+              ...(rawPostContext ? { postContext: rawPostContext } : {}),
             },
           },
           {
@@ -888,6 +1011,8 @@ async function handleToolCall(
                 "{Sent|Just sent it}! Let me know what you think 🚀",
               ],
               publicReply: "Just sent it to your DMs! Check your inbox ✨",
+              ...(postId ? { postId } : {}),
+              ...(rawPostContext ? { postContext: rawPostContext } : {}),
             },
           },
           {
@@ -961,6 +1086,177 @@ async function handleToolCall(
       channel,
       postId,
       trackedUrl,
+      editorUrl: `${origin}/flows/${flowId}`,
+    };
+  }
+
+  if (name === "build_post_automation") {
+    const now = new Date().toISOString();
+    const flowId = `flow-${crypto.randomUUID().slice(0, 8)}`;
+    const linkCode = `fc_${crypto.randomUUID().slice(0, 6)}`;
+    const trackedUrl = `${origin}/l/${linkCode}`;
+
+    const iosUrl = String(
+      args.iosUrl || args.url || "https://apps.apple.com"
+    ).trim();
+    const androidUrl = args.androidUrl ? String(args.androidUrl).trim() : "";
+    const fallbackUrl = String(args.url || iosUrl).trim();
+
+    const built = buildPostAutomationGraph({
+      postStatus:
+        args.postStatus === "upcoming" || args.postStatus === "live"
+          ? (args.postStatus as PostAutomationStatus)
+          : undefined,
+      postId: args.postId ? String(args.postId) : undefined,
+      postUrl: args.postUrl ? String(args.postUrl) : undefined,
+      postTitle: args.postTitle ? String(args.postTitle) : undefined,
+      topic: args.topic ? String(args.topic) : undefined,
+      hook: args.hook ? String(args.hook) : undefined,
+      caption: args.caption ? String(args.caption) : undefined,
+      transcript: args.transcript ? String(args.transcript) : undefined,
+      keyword: args.keyword ? String(args.keyword) : undefined,
+      appName: args.appName ? String(args.appName) : undefined,
+      channel: args.channel === "tiktok" ? "tiktok" : "instagram",
+      goal:
+        args.goal === "app_download" ||
+        args.goal === "waitlist" ||
+        args.goal === "coaching_qualify" ||
+        args.goal === "lead_magnet"
+          ? (args.goal as PostAutomationGoal)
+          : undefined,
+      iosUrl,
+      androidUrl: androidUrl || undefined,
+      url: fallbackUrl,
+      trackedUrl,
+      tone:
+        args.tone === "casual" ||
+        args.tone === "founder" ||
+        args.tone === "direct"
+          ? (args.tone as PostAutomationTone)
+          : undefined,
+      warmOpener:
+        typeof args.warmOpener === "boolean" ? args.warmOpener : true,
+    });
+
+    const flowStatus: "active" | "draft" =
+      typeof args.publishNow === "boolean"
+        ? args.publishNow
+          ? "active"
+          : "draft"
+        : built.postStatus === "live"
+          ? "active"
+          : "draft";
+
+    db.insert(smartLinks)
+      .values({
+        code: linkCode,
+        flowId,
+        postId: built.postId,
+        contactId: null,
+        label: built.name,
+        iosUrl,
+        androidUrl,
+        fallbackUrl,
+        clicks: 0,
+        createdAt: now,
+      })
+      .run();
+
+    db.insert(flows)
+      .values({
+        id: flowId,
+        name: built.name,
+        description: built.description,
+        channel: built.channel,
+        status: flowStatus,
+        nodesJson: JSON.stringify(built.nodes),
+        edgesJson: JSON.stringify(built.edges),
+        triggerCount: 0,
+        completedCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    return {
+      ok: true,
+      flowId,
+      name: built.name,
+      status: flowStatus,
+      postStatus: built.postStatus,
+      postId: built.postId,
+      keyword: built.keyword,
+      topic: built.topic,
+      goal: built.goal,
+      shortUrl: trackedUrl,
+      nodesCount: built.nodes.length,
+      editorUrl: `${origin}/flows/${flowId}?mode=${built.preferredMode}`,
+    };
+  }
+
+  if (name === "bind_post_to_flow") {
+    const flowId = String(args.flowId || "").trim();
+    const postId = String(args.postId || "").trim();
+    const postUrl = args.postUrl ? String(args.postUrl).trim() : undefined;
+    const activate = args.activate !== false;
+
+    if (!flowId || !postId) {
+      return { error: "Both flowId and postId are required." };
+    }
+
+    const row = db.select().from(flows).where(eq(flows.id, flowId)).get();
+    if (!row) {
+      return { error: `Flow not found: ${flowId}` };
+    }
+
+    const parsed = serializeFlow(row);
+    const now = new Date().toISOString();
+    const nextNodes = parsed.nodes.map((n) => {
+      if (n.type !== "trigger") return n;
+      const existingCtx = (n.data.postContext as PostContext | undefined) || {
+        status: "live" as const,
+      };
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          postId,
+          postContext: {
+            ...existingCtx,
+            status: "live" as const,
+            postId,
+            ...(postUrl ? { postUrl } : {}),
+          },
+        },
+      };
+    });
+
+    const nextName = row.name.replace(/^\[Upcoming\]\s*/i, "");
+    const nextStatus = activate ? "active" : row.status;
+
+    db.update(flows)
+      .set({
+        name: nextName,
+        status: nextStatus,
+        nodesJson: JSON.stringify(nextNodes),
+        updatedAt: now,
+      })
+      .where(eq(flows.id, flowId))
+      .run();
+
+    db.update(smartLinks)
+      .set({ postId })
+      .where(eq(smartLinks.flowId, flowId))
+      .run();
+
+    return {
+      ok: true,
+      flowId,
+      name: nextName,
+      status: nextStatus,
+      postStatus: "live",
+      postId,
+      postUrl: postUrl || null,
       editorUrl: `${origin}/flows/${flowId}`,
     };
   }
