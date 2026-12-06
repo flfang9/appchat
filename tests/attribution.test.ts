@@ -125,6 +125,32 @@ test("normalizeMobileWebhook parses Adapty native webhook payloads", () => {
   assert.equal(normalized.clickCode, "fc_reel_ios");
 });
 
+test("normalizeMobileWebhook parses Superwall native webhook payloads", () => {
+  const normalized = normalizeMobileWebhook({
+    object: "event",
+    type: "initial_purchase",
+    data: {
+      store: "APP_STORE",
+      price: 29.99,
+      currencyCode: "USD",
+      productId: "sw_pro_annual",
+      userAttributes: {
+        fc_click: "fc_sw_01",
+        fc_post: "reel_sw_01",
+        fc_flow: "flow-1",
+      },
+    },
+  });
+
+  assert.equal(normalized.provider, "superwall");
+  assert.equal(normalized.eventType, "purchase");
+  assert.equal(normalized.platform, "ios");
+  assert.equal(normalized.revenueCents, 2999);
+  assert.equal(normalized.productId, "sw_pro_annual");
+  assert.equal(normalized.clickCode, "fc_sw_01");
+  assert.equal(normalized.postId, "reel_sw_01");
+});
+
 test("formatCurrency formats cents cleanly", () => {
   assert.equal(formatCurrency(3999), "$39.99");
   assert.equal(formatCurrency(12000), "$120");

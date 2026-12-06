@@ -170,6 +170,63 @@ export function normalizeMobileWebhook(
     };
   }
 
+  // Superwall native webhook format: { object: "event", type: "initial_purchase" | "renewal" | "trial_start", data: { price, currencyCode, store, productId, userAttributes } }
+  if (
+    typeof body.type === "string" &&
+    body.data &&
+    typeof body.data === "object"
+  ) {
+    const data = body.data as Record<string, unknown>;
+    const attrs = (data.userAttributes ||
+      data.user_attributes ||
+      data.customAttributes ||
+      {}) as Record<string, unknown>;
+    const rawType = body.type.toLowerCase();
+
+    let eventType: AttributionEventType = "install";
+    if (
+      rawType.includes("trial") ||
+      String(data.periodType || data.period_type || "").toLowerCase() === "trial"
+    ) {
+      eventType = "trial_started";
+    } else if (
+      rawType.includes("purchase") ||
+      rawType.includes("renewal") ||
+      rawType.includes("conversion")
+    ) {
+      eventType = "purchase";
+    }
+
+    const store = String(data.store || "APP_STORE").toLowerCase();
+    const platform: MobilePlatform = store.includes("play")
+      ? "android"
+      : store.includes("stripe") || store.includes("web")
+      ? "web"
+      : "ios";
+
+    const priceNum = Number(data.price ?? data.proceeds ?? 0);
+    const revenueCents =
+      eventType === "purchase" && Number.isFinite(priceNum)
+        ? Math.round(priceNum * 100)
+        : 0;
+
+    return {
+      provider: "superwall",
+      eventType,
+      platform,
+      revenueCents,
+      currency: String(data.currencyCode || data.currency || "USD"),
+      productId:
+        data.productId || data.product_id
+          ? String(data.productId || data.product_id)
+          : null,
+      clickCode: attrs.fc_click ? String(attrs.fc_click) : null,
+      contactId: attrs.fc_contact ? String(attrs.fc_contact) : null,
+      flowId: attrs.fc_flow ? String(attrs.fc_flow) : null,
+      postId: attrs.fc_post ? String(attrs.fc_post) : null,
+    };
+  }
+
   // Adapty / Superwall / Custom flat format
   const providerRaw = String(body.provider || "custom").toLowerCase();
   const provider =
