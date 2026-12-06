@@ -15,8 +15,15 @@ Self-hosted, local-first DM automation and 1:1 conversational intelligence for c
 
 ## Core Capabilities
 
-### 1. Visual Flow Builder & Anti-Ban DM Engine
-Build and test automations on a drag-and-drop canvas (`/flows`) with 7 node types (`Trigger`, `Message`, `Condition`, `A/B Split`, `AI Smart Reply`, `Action`, `Delay`), 1-click Auto-Layout, live per-node conversion stats, and an interactive Simulator (`/simulator`).
+### 1. Post-Context MCP Automation (Upcoming & Live Videos)
+Feed an **upcoming ("coming up next")** or **already-live** Reel/TikTok's script, hook, or caption straight into AppChat's **18-tool MCP server** (`/api/mcp`) — your AI agent builds the entire context-aware DM funnel automatically:
+- **`build_post_automation`**: Reads your video's `caption`, `hook`, `transcript`, and `topic`, auto-extracts the CTA keyword (e.g. `comment "START"` → `START`), generates context-aware rotating public replies + 2-step warm openers (or a multi-branch coaching/qualification funnel for `goal: "coaching_qualify"`), mints a tracked `/l/[code]` smart link, and saves `postContext` directly on the flow.
+- **`bind_post_to_flow`**: Pre-arm an automation while a video is still `"upcoming"`, then bind the real `postId` + `postUrl` and activate it in 1 tool call the moment the post goes live.
+- **Context-Aware 1:1 AI Replies**: `draft_reply` and BYOK OpenAI/Anthropic Smart Replies automatically inject the video's `postContext`, so follow-up 1:1 DMs know the exact Reel or TikTok the commenter just watched.
+- **Full 1:1 Agent Intelligence**: Zero-dependency stdio bridge (`bin/appchat-mcp.mjs`) for Claude Desktop/CLI, Streamable HTTP MCP for Claude Code & Cursor, plus real-time outbound Agent Webhooks (`AGENT_WEBHOOK_URL`).
+
+### 2. Dual-Mode Flow Builder (Simple + Canvas) & Anti-Ban DM Engine
+Switch seamlessly between **Simple Mode** (ManyChat-style 3-step builder + live mobile preview for fast Comment → DM campaigns) and **Canvas Mode** (n8n-style drag-and-drop board with 7 node types, `Step N` badges, `Yes`/`No` branch labels, and 1-click Auto-Layout for multi-branch coaching & qualification funnels), plus an interactive Simulator (`/simulator`).
 
 Built-in account safety and deliverability primitives:
 - **Spintax message variation (`{Hey|Hi|Yo}`)** so outbound DMs never look copy-pasted.
@@ -26,13 +33,6 @@ Built-in account safety and deliverability primitives:
 - **Hard `STOP` opt-out guard** that immediately suppresses automated DMs for opted-out contacts.
 - **Hourly & daily velocity caps + humanized jitter** to smooth out viral comment spikes naturally.
 - **Auto-pause on human/agent 1:1 takeover** so flows never talk over a live conversation in `/inbox` (with Meta 24-hour messaging window tracking and multi-account support).
-
-### 2. 1:1 Messaging Intelligence for AI Agents
-Give Claude Code, Cursor, Claude Desktop, or custom agents full read/write access to your 1:1 Instagram & TikTok inbox:
-- **18-tool Streamable HTTP MCP Server (`/api/mcp`)** implementing JSON-RPC 2.0 (including `build_post_automation` & `bind_post_to_flow` for upcoming/live video scripts).
-- **Zero-dependency stdio bridge (`bin/appchat-mcp.mjs`)** for local desktop/CLI MCP clients.
-- **Real-time outbound Agent Webhooks (`AGENT_WEBHOOK_URL`)** pushing inbound DMs, comments, and thread context to your agent backend as they arrive.
-- **BYOK OpenAI / Anthropic dynamic replies** (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`) for context-aware 1:1 AI replies and drafts, with automatic fallback to Spintax templates when keys are unset.
 
 ### 3. Mobile App Revenue Attribution
 Most DM tools stop at *"DM sent."* AppChat closes the loop from social engagement to paid MRR (`/attribution`):
@@ -144,21 +144,23 @@ Uses the bundled zero-dependency Node bridge at `bin/appchat-mcp.mjs`:
 
 ## How to Use AppChat
 
-1. **Create a Campaign (`/flows`):**
-   - Start from a template on the dashboard, use the **Instant Comment-to-DM** bar, or drag nodes onto the visual canvas.
-   - Use **2-step linkless warm openers** (first DM asks a short Spintax question like `{Hey|Hi} {{first_name}}! Want the link?`; link is sent only after they tap/reply) and add **rotating public comment replies** so every Reel response looks human.
-   - Test any flow safely before going live using the built-in **Simulator (`/simulator`)**.
+1. **Build an Automation from an Upcoming or Live Video via MCP (Recommended #1 Workflow):**
+   - Give Claude Code, Cursor, or your agent your next video's caption, hook, or transcript before you even hit publish:
+     > *"Prep the DM automation for my upcoming Reel about learning Japanese in 10 min/day — CTA is comment START, link to our iOS/Android app."*
+   - Your agent calls **`build_post_automation`** (`postStatus: "upcoming"`), auto-extracting `START`, writing context-aware Spintax replies + a 2-step warm opener, and arming the flow.
+   - The moment the Reel goes live, tell your agent the post ID/URL — it calls **`bind_post_to_flow`** to lock the automation onto that exact post and activate it. Follow-up 1:1 replies via **`draft_reply`** or AI Smart Reply automatically inherit the video's full context.
 
-2. **Configure Anti-Ban Guardrails (`/settings`):**
+2. **Create or Edit Campaigns Visually (`/flows`):**
+   - Use **Simple Mode** (3-step linear form + live mobile preview) for 30-second Comment → DM Link setups, or toggle to **Canvas Mode** for multi-branch coaching/qualification funnels.
+   - Start from 1-click starter templates (**Comment → App Link**, **High-Ticket Sales / Coaching Funnel**, or **Blank Flow**) and test safely in the **Simulator (`/simulator`)**.
+
+3. **Configure Anti-Ban Guardrails (`/settings`):**
    - Set **hourly and daily DM velocity caps**, **humanized jitter delays**, and per-contact cooldowns.
    - AppChat automatically enforces the hard **`STOP` opt-out guard** and **auto-pauses automation** on any thread where a human or AI agent takes over 1:1.
 
-3. **Manage Live 1:1 Conversations (`/inbox`):**
+4. **Manage Live 1:1 Conversations & Agent Intelligence (`/inbox` + 18 MCP Tools):**
    - View all Instagram and TikTok threads with Meta's 24-hour messaging window countdown, contact tags, custom fields, and attributed revenue.
-   - Reply manually, use **BYOK AI Smart Replies / Drafts**, or pause automation per contact.
-
-4. **Control Everything via AI Agents (18 MCP Tools):**
-   Once connected to Claude Code, Cursor, or Claude Desktop, you can manage campaigns and 1:1 DMs in natural language (e.g. *"Show me unanswered DMs with buying intent, draft warm replies, and report revenue by top Reel"*):
+   - Let your agents triage DMs, draft replies, and pull per-Reel MRR across all 18 MCP tools:
 
 | Category | Tools |
 | --- | --- |
