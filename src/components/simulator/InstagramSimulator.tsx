@@ -90,14 +90,36 @@ export function InstagramSimulator({
     text: string,
     buttonId?: string
   ) => {
-    if (!selectedContactId || !text.trim() || sending) return;
+    if (!text.trim() || sending) return;
     setSending(true);
     try {
+      let targetContactId = selectedContactId;
+      if (!targetContactId) {
+        const createRes = await fetch("/api/contacts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            firstName: "Test",
+            lastName: "User",
+            username: "@test_user",
+            channel,
+          }),
+        });
+        if (!createRes.ok) {
+          setSending(false);
+          return;
+        }
+        const created: ContactRecord = await createRes.json();
+        targetContactId = created.id;
+        setContacts([created]);
+        setSelectedContactId(created.id);
+      }
+
       const res = await fetch("/api/simulate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contactId: selectedContactId,
+          contactId: targetContactId,
           eventType,
           text: text.trim(),
           flowId,

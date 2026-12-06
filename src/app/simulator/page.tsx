@@ -50,12 +50,10 @@ export default function SimulatorPage() {
                     2. Condition Branching
                   </div>
                   <p>
-                    In <strong>Direct DM</strong> mode, send{" "}
-                    <code className="px-1.5 py-0.5 rounded bg-white border border-zinc-200 font-mono text-zinc-900">
-                      PRICE
-                    </code>{" "}
-                    as <strong>Sarah Chen</strong> (has <code className="font-mono">#vip</code>) vs{" "}
-                    <strong>Marcus Rivera</strong> (standard trial path).
+                    Create a flow from <strong>Automations</strong> with a
+                    Condition node (e.g. checking a tag like{" "}
+                    <code className="font-mono">#vip</code>), then test matching
+                    keywords in <strong>Direct DM</strong> mode.
                   </p>
                 </div>
 

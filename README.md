@@ -36,7 +36,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). On first boot, SQLite (`./data/manychat.db`) auto-initializes and seeds sample flows, contacts, and attribution events so you can explore the full studio immediately.
+Open [http://localhost:3000](http://localhost:3000). On first boot, SQLite (`./data/manychat.db`) auto-initializes a clean database with zero mock data, ready for your first automation and real Instagram/TikTok webhooks.
 
 > **Privacy note:** `./data/` and `.env.local` are gitignored so your local database, contacts, and API tokens stay strictly on your machine.
 

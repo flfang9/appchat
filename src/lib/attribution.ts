@@ -136,7 +136,7 @@ export function normalizeMobileWebhook(
     if (
       rawType.includes("subscription_started") ||
       rawType.includes("subscription_renewed") ||
-      rawType.includes("non_subscription_purchase") ||
+      rawType.includes("purchase") ||
       rawType.includes("trial_converted")
     ) {
       eventType = "purchase";
