@@ -7,6 +7,7 @@ export interface FlowTemplate {
   description: string;
   channel: ChannelType;
   badge: string;
+  preferredMode: "simple" | "canvas";
   accent: string;
   nodes: FlowNode[];
   edges: FlowEdge[];
@@ -14,71 +15,214 @@ export interface FlowTemplate {
 
 export const FLOW_TEMPLATES: FlowTemplate[] = [
   {
-    id: "tpl-ig-reel-guide",
-    name: "Reel Comment → Lead Magnet DM",
-    tagline: "Comment GUIDE → Public Reply + Auto-DM + Link",
+    id: "tpl-comment-app-link",
+    name: "Comment → App Link",
+    tagline: "2-step warm opener + Spintax + OS-aware app link",
     description:
-      "Turn Reel commenters into leads automatically. Posts a public reply, tags the user, and delivers your link after a quick tap.",
+      "ManyChat-style Comment-to-DM funnel. Replies publicly with rotating copy, sends a linkless warm opener first, and delivers your tracked iOS/Android link after they tap.",
     channel: "instagram",
-    badge: "Most Popular",
-    accent: "from-pink-500 to-rose-500",
+    badge: "Simple Mode",
+    preferredMode: "simple",
+    accent: "from-zinc-900 to-zinc-700",
     nodes: [
       {
         id: "t1",
         type: "trigger",
-        position: { x: 40, y: 140 },
+        position: { x: 60, y: 120 },
         data: {
-          label: "IG Reel Comment",
+          label: "IG Comment: APP",
           triggerType: "ig_comment",
-          keywords: ["GUIDE", "LINK"],
+          keywords: ["APP", "LINK"],
           matchMode: "contains",
+          fuzzyMatch: true,
+          cooldownHours: 24,
+          publicReplies: [
+            "Just sent it to your DMs! Check your inbox ✨",
+            "Dropped the link in your DMs 🙌",
+            "Sent! Let me know what you think 🚀",
+          ],
           publicReply: "Just sent it to your DMs! Check your inbox ✨",
-        },
-      },
-      {
-        id: "a1",
-        type: "action",
-        position: { x: 380, y: 140 },
-        data: {
-          label: "Tag Commenter",
-          actionType: "add_tag",
-          tag: "lead",
         },
       },
       {
         id: "m1",
         type: "message",
-        position: { x: 680, y: 100 },
+        position: { x: 420, y: 100 },
         data: {
-          label: "Opening DM",
-          text: "Hey {{first_name}}! 👋 Saw your comment. Tap below and I'll send the link right over:",
+          label: "Warm Opener (Linkless)",
+          text: "{Hey|Hi|Yo} {{first_name}}! Saw your comment — want me to send over the app link?",
           buttons: [
-            { id: "b-send", label: "Send me the guide 🚀", type: "quick_reply" },
+            { id: "b-warm", label: "Yes, send it!", type: "quick_reply" },
           ],
         },
       },
       {
         id: "m2",
         type: "message",
-        position: { x: 1050, y: 100 },
+        position: { x: 780, y: 100 },
         data: {
-          label: "Deliver Resource",
-          text: "Here's your instant access link, {{first_name}}! Let me know what you think 🙌",
+          label: "Deliver App Link",
+          text: "{Awesome|Here you go} {{first_name}}! Tap below to grab the app (auto-routes iOS & Android):",
           buttons: [
             {
               id: "b-url",
-              label: "Open Resource",
+              label: "Download App",
               type: "url",
-              url: "https://example.com/guide",
+              url: "https://apps.apple.com/app/id000000000",
             },
           ],
         },
       },
     ],
     edges: [
-      { id: "e1", source: "t1", target: "a1", animated: true },
-      { id: "e2", source: "a1", target: "m1", animated: true },
-      { id: "e3", source: "m1", sourceHandle: "b-send", target: "m2", animated: true },
+      { id: "e1", source: "t1", target: "m1", animated: true },
+      {
+        id: "e2",
+        source: "m1",
+        sourceHandle: "b-warm",
+        target: "m2",
+        animated: true,
+        label: "Tapped",
+      },
+    ],
+  },
+  {
+    id: "tpl-coaching-funnel",
+    name: "High-Ticket Sales / Coaching Funnel",
+    tagline: "Warm opener → Qualify intent → AI Q&A or Booking + CRM tag",
+    description:
+      "Multi-branch qualification flow built for Canvas Mode. Warms up commenters, qualifies buying intent, tags #qualified-lead for booking links, and routes questions to AI Smart Reply.",
+    channel: "instagram",
+    badge: "Canvas Mode",
+    preferredMode: "canvas",
+    accent: "from-zinc-950 to-emerald-700",
+    nodes: [
+      {
+        id: "c-trig",
+        type: "trigger",
+        position: { x: 40, y: 180 },
+        data: {
+          label: "IG Comment: APPLY",
+          triggerType: "ig_comment",
+          keywords: ["APPLY", "COACH", "SCALE"],
+          matchMode: "contains",
+          fuzzyMatch: true,
+          cooldownHours: 24,
+          publicReplies: [
+            "Sent you a quick DM! 🙌",
+            "Check your inbox — just messaged you ✨",
+            "Just reached out in DMs!",
+          ],
+          publicReply: "Sent you a quick DM! 🙌",
+        },
+      },
+      {
+        id: "c-warm",
+        type: "message",
+        position: { x: 380, y: 160 },
+        data: {
+          label: "Warm Opener",
+          text: "{Hey|Hi} {{first_name}}! Appreciate the comment. Are you looking for 1:1 coaching right now or just exploring?",
+          buttons: [
+            {
+              id: "b-ready",
+              label: "Ready to apply",
+              type: "quick_reply",
+            },
+          ],
+        },
+      },
+      {
+        id: "c-delay",
+        type: "delay",
+        position: { x: 740, y: 190 },
+        data: {
+          label: "Humanized Pause",
+          duration: 4,
+          unit: "seconds",
+        },
+      },
+      {
+        id: "c-cond",
+        type: "condition",
+        position: { x: 1020, y: 160 },
+        data: {
+          label: "Qualify Intent",
+          field: "last_message",
+          operator: "contains",
+          value: "ready",
+        },
+      },
+      {
+        id: "c-tag",
+        type: "action",
+        position: { x: 1360, y: 40 },
+        data: {
+          label: "Tag Qualified Lead",
+          actionType: "add_tag",
+          tag: "qualified-lead",
+        },
+      },
+      {
+        id: "c-book",
+        type: "message",
+        position: { x: 1680, y: 20 },
+        data: {
+          label: "Send Booking Link",
+          text: "{Love it|Awesome}, {{first_name}}! Grab a 15-min strategy slot below and we'll map out your game plan:",
+          buttons: [
+            {
+              id: "b-cal",
+              label: "Book Strategy Call",
+              type: "url",
+              url: "https://example.com/book",
+            },
+          ],
+        },
+      },
+      {
+        id: "c-ai",
+        type: "ai_reply",
+        position: { x: 1360, y: 280 },
+        data: {
+          label: "AI Discovery Q&A",
+          systemPrompt:
+            "You are a concise, warm coaching advisor. Answer the prospect's question, ask one clarifying question about their main bottleneck, and invite them to book a call when ready.",
+          fallbackText:
+            "{No rush|Totally fair}, {{first_name}}! What's the biggest bottleneck you're working through right now? Happy to share a quick breakdown.",
+          ctaLabel: "See Case Studies",
+          ctaUrl: "https://example.com/results",
+        },
+      },
+    ],
+    edges: [
+      { id: "ce1", source: "c-trig", target: "c-warm", animated: true },
+      {
+        id: "ce2",
+        source: "c-warm",
+        sourceHandle: "b-ready",
+        target: "c-delay",
+        animated: true,
+        label: "Replied",
+      },
+      { id: "ce3", source: "c-delay", target: "c-cond", animated: true },
+      {
+        id: "ce4",
+        source: "c-cond",
+        sourceHandle: "true",
+        target: "c-tag",
+        animated: true,
+        label: "Yes",
+      },
+      { id: "ce5", source: "c-tag", target: "c-book", animated: true },
+      {
+        id: "ce6",
+        source: "c-cond",
+        sourceHandle: "false",
+        target: "c-ai",
+        animated: true,
+        label: "No",
+      },
     ],
   },
   {
@@ -86,40 +230,37 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     name: "TikTok Viral Comment → DM Funnel",
     tagline: "TikTok Comment LINK → Public Reply + Auto-DM",
     description:
-      "Capture high-intent TikTok commenters automatically with a public reply and instant DM link delivery.",
+      "Capture high-intent TikTok commenters automatically with rotating public replies and instant DM link delivery.",
     channel: "tiktok",
     badge: "TikTok",
-    accent: "from-slate-800 to-cyan-600",
+    preferredMode: "simple",
+    accent: "from-zinc-800 to-zinc-600",
     nodes: [
       {
         id: "tt1",
         type: "trigger",
-        position: { x: 40, y: 140 },
+        position: { x: 60, y: 140 },
         data: {
           label: "TikTok Video Comment",
           triggerType: "tt_comment",
           keywords: ["LINK", "APP", "HOW"],
           matchMode: "contains",
+          fuzzyMatch: true,
+          cooldownHours: 24,
+          publicReplies: [
+            "Sent you the link in DMs! 🔥",
+            "Check your inbox — just dropped it!",
+          ],
           publicReply: "Sent you the link in DMs! 🔥",
-        },
-      },
-      {
-        id: "tt2",
-        type: "action",
-        position: { x: 380, y: 140 },
-        data: {
-          label: "Tag TikTok Lead",
-          actionType: "add_tag",
-          tag: "tiktok-lead",
         },
       },
       {
         id: "tt3",
         type: "message",
-        position: { x: 680, y: 110 },
+        position: { x: 420, y: 110 },
         data: {
           label: "Send TikTok DM",
-          text: "Hey {{first_name}}! Thanks for commenting on the TikTok 🙌 Here's the exact link you asked for:",
+          text: "{Hey|Hi} {{first_name}}! Thanks for commenting on the TikTok 🙌 Here's the exact link you asked for:",
           buttons: [
             {
               id: "b-tt-link",
@@ -131,83 +272,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         },
       },
     ],
-    edges: [
-      { id: "te1", source: "tt1", target: "tt2", animated: true },
-      { id: "te2", source: "tt2", target: "tt3", animated: true },
-    ],
-  },
-  {
-    id: "tpl-ig-vip-qualifier",
-    name: "DM Keyword → VIP Qualifier",
-    tagline: "DM PRICE → Smart Tag Branching + Offer",
-    description:
-      "Automatically detect VIP contacts and route them to a custom discount while guiding new leads into a free trial.",
-    channel: "instagram",
-    badge: "High Converting",
-    accent: "from-violet-600 to-indigo-600",
-    nodes: [
-      {
-        id: "v1",
-        type: "trigger",
-        position: { x: 40, y: 160 },
-        data: {
-          label: "DM Keyword: PRICE",
-          triggerType: "dm_keyword",
-          keywords: ["PRICE", "COST", "DEMO"],
-          matchMode: "contains",
-        },
-      },
-      {
-        id: "v2",
-        type: "condition",
-        position: { x: 380, y: 160 },
-        data: {
-          label: "Check #vip Tag",
-          field: "tag",
-          operator: "has",
-          value: "vip",
-        },
-      },
-      {
-        id: "v3",
-        type: "message",
-        position: { x: 720, y: 40 },
-        data: {
-          label: "VIP Discount DM",
-          text: "Hey {{first_name}}! 🌟 As a VIP, you get 30% off right here:",
-          buttons: [
-            {
-              id: "b-vip",
-              label: "Claim 30% Off",
-              type: "url",
-              url: "https://example.com/vip",
-            },
-          ],
-        },
-      },
-      {
-        id: "v4",
-        type: "message",
-        position: { x: 720, y: 260 },
-        data: {
-          label: "Standard Offer DM",
-          text: "Hey {{first_name}}! You can try everything free for 14 days — no credit card required:",
-          buttons: [
-            {
-              id: "b-std",
-              label: "Start Free Trial",
-              type: "url",
-              url: "https://example.com/trial",
-            },
-          ],
-        },
-      },
-    ],
-    edges: [
-      { id: "ve1", source: "v1", target: "v2", animated: true },
-      { id: "ve2", source: "v2", sourceHandle: "true", target: "v3", animated: true, label: "Yes" },
-      { id: "ve3", source: "v2", sourceHandle: "false", target: "v4", animated: true, label: "No" },
-    ],
+    edges: [{ id: "te1", source: "tt1", target: "tt3", animated: true }],
   },
   {
     id: "tpl-ig-story-waitlist",
@@ -216,8 +281,9 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     description:
       "Instantly respond to Instagram Story reactions, record the lead source in CRM, and confirm their early-access spot.",
     channel: "instagram",
-    badge: "Quick Win",
-    accent: "from-amber-500 to-orange-500",
+    badge: "Story",
+    preferredMode: "canvas",
+    accent: "from-zinc-800 to-zinc-600",
     nodes: [
       {
         id: "s1",

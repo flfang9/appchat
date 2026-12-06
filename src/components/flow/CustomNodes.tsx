@@ -30,7 +30,17 @@ type AnalyticsMeta = {
   highlighted?: boolean;
   statsHits?: number;
   statsRate?: number;
+  stepNumber?: number;
 };
+
+function StepBadge({ step }: { step?: number }) {
+  if (!step) return null;
+  return (
+    <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200/80 text-[10px] font-semibold text-zinc-600 tabular-nums shrink-0">
+      Step {step}
+    </span>
+  );
+}
 
 function nodeFrame(selected?: boolean, highlighted?: boolean) {
   if (highlighted) {
@@ -77,9 +87,10 @@ export function TriggerNode({ data, selected }: NodeProps) {
         d.highlighted
       )}`}
     >
-      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-500" />
+      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+          <StepBadge step={d.stepNumber} />
           <span className="text-[11px] font-semibold text-zinc-900">
             Trigger
           </span>
@@ -166,18 +177,27 @@ export function MessageNode({ data, selected }: NodeProps) {
         className="!bg-zinc-950"
       />
 
-      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <StepBadge step={d.stepNumber} />
           <MessageCircle className="w-3.5 h-3.5 text-zinc-900 shrink-0" />
           <span className="text-[12px] font-semibold text-zinc-900 truncate">
             {d.label || "Send DM"}
           </span>
         </div>
-        <span className="text-[10px] font-medium text-zinc-400">Message</span>
+        {hasQuickReplies ? (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/80 text-amber-700 shrink-0">
+            Waits for reply
+          </span>
+        ) : (
+          <span className="text-[10px] font-medium text-zinc-400 shrink-0">
+            DM
+          </span>
+        )}
       </div>
 
       <div className="p-3.5 space-y-2.5">
-        <div className="rounded-lg bg-zinc-50 border border-zinc-100 px-3 py-2.5 text-xs leading-relaxed text-zinc-700 whitespace-pre-wrap">
+        <div className="rounded-lg bg-zinc-50 border border-zinc-100 px-3 py-2.5 text-xs leading-relaxed text-zinc-700 whitespace-pre-wrap line-clamp-4">
           {d.text || "Click to write your DM message…"}
         </div>
 
@@ -237,14 +257,17 @@ export function ConditionNode({ data, selected }: NodeProps) {
         className="!bg-zinc-950"
       />
 
-      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <GitBranch className="w-3.5 h-3.5 text-zinc-700" />
-          <span className="text-[12px] font-semibold text-zinc-900">
+      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <StepBadge step={d.stepNumber} />
+          <GitBranch className="w-3.5 h-3.5 text-zinc-700 shrink-0" />
+          <span className="text-[12px] font-semibold text-zinc-900 truncate">
             {d.label || "Condition"}
           </span>
         </div>
-        <span className="text-[10px] font-medium text-zinc-400">Split</span>
+        <span className="text-[10px] font-medium text-zinc-400 shrink-0">
+          Branch
+        </span>
       </div>
 
       <div className="p-3.5 space-y-2.5">
@@ -304,10 +327,11 @@ export function AbSplitNode({ data, selected }: NodeProps) {
         className="!bg-zinc-950"
       />
 
-      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Split className="w-3.5 h-3.5 text-zinc-700" />
-          <span className="text-[12px] font-semibold text-zinc-900">
+      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <StepBadge step={d.stepNumber} />
+          <Split className="w-3.5 h-3.5 text-zinc-700 shrink-0" />
+          <span className="text-[12px] font-semibold text-zinc-900 truncate">
             {d.label || "A/B Split"}
           </span>
         </div>
@@ -367,15 +391,16 @@ export function AiReplyNode({ data, selected }: NodeProps) {
         className="!bg-zinc-950"
       />
 
-      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Bot className="w-3.5 h-3.5 text-zinc-900" />
+      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <StepBadge step={d.stepNumber} />
+          <Bot className="w-3.5 h-3.5 text-zinc-900 shrink-0" />
           <span className="text-[12px] font-semibold text-zinc-900 truncate">
             {d.label || "AI Smart Reply"}
           </span>
         </div>
-        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-zinc-950 text-white">
-          AI
+        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-zinc-950 text-white shrink-0">
+          AI · BYOK
         </span>
       </div>
 
@@ -419,8 +444,9 @@ export function ActionNode({ data, selected }: NodeProps) {
         className="!bg-zinc-950"
       />
 
-      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <StepBadge step={d.stepNumber} />
           {d.actionType === "http_webhook" ? (
             <Webhook className="w-3.5 h-3.5 text-zinc-700 shrink-0" />
           ) : (
@@ -490,9 +516,17 @@ export function DelayNode({ data, selected }: NodeProps) {
         className="!bg-zinc-950"
       />
 
-      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center gap-2">
-        <Clock className="w-3.5 h-3.5 text-zinc-700" />
-        <span className="text-[12px] font-semibold text-zinc-900">Delay</span>
+      <div className="px-3.5 py-2.5 border-b border-zinc-100 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <StepBadge step={d.stepNumber} />
+          <Clock className="w-3.5 h-3.5 text-zinc-700 shrink-0" />
+          <span className="text-[12px] font-semibold text-zinc-900 truncate">
+            {d.label || "Delay"}
+          </span>
+        </div>
+        <span className="text-[10px] font-medium text-zinc-400 shrink-0">
+          Wait
+        </span>
       </div>
 
       <div className="p-3.5 text-xs text-zinc-600">

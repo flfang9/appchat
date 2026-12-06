@@ -28,9 +28,12 @@ import {
   LayoutGrid,
   Split,
   Bot,
+  SlidersHorizontal,
+  Workflow,
 } from "lucide-react";
 import { customNodeTypes } from "./CustomNodes";
 import { NodeInspector } from "./NodeInspector";
+import { SimpleFlowEditor, isAdvancedFlow } from "./SimpleFlowEditor";
 import { InstagramSimulator } from "../simulator/InstagramSimulator";
 import type {
   AnyNodeData,
@@ -41,6 +44,7 @@ import type {
 
 interface FlowBuilderProps {
   initialFlow: FlowRecord;
+  initialMode?: "simple" | "canvas";
 }
 
 const PALETTE_ITEMS: {
@@ -93,7 +97,7 @@ const PALETTE_ITEMS: {
   },
 ];
 
-export function FlowBuilder({ initialFlow }: FlowBuilderProps) {
+export function FlowBuilder({ initialFlow, initialMode }: FlowBuilderProps) {
   const [flowName, setFlowName] = useState(initialFlow.name);
   const [status, setStatus] = useState<"active" | "draft">(initialFlow.status);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(
@@ -102,6 +106,15 @@ export function FlowBuilder({ initialFlow }: FlowBuilderProps) {
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
     initialFlow.edges as unknown as Edge[]
   );
+  const [editorMode, setEditorMode] = useState<"simple" | "canvas">(() => {
+    if (initialMode) return initialMode;
+    return isAdvancedFlow(
+      initialFlow.nodes as unknown as Node[],
+      initialFlow.edges as unknown as Edge[]
+    )
+      ? "canvas"
+      : "simple";
+  });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showSimulator, setShowSimulator] = useState(false);
   const [highlightedIds, setHighlightedIds] = useState<string[]>([]);
@@ -125,11 +138,22 @@ export function FlowBuilder({ initialFlow }: FlowBuilderProps) {
   const onConnect = useCallback(
     (connection: Connection) => {
       setDirty(true);
+      const autoLabel =
+        connection.sourceHandle === "true"
+          ? "Yes"
+          : connection.sourceHandle === "false"
+            ? "No"
+            : connection.sourceHandle === "variantA"
+              ? "A"
+              : connection.sourceHandle === "variantB"
+                ? "B"
+                : undefined;
       setEdges((eds) =>
         addEdge(
           {
             ...connection,
             animated: true,
+            ...(autoLabel ? { label: autoLabel } : {}),
           },
           eds
         )
@@ -140,6 +164,35 @@ export function FlowBuilder({ initialFlow }: FlowBuilderProps) {
 
   const displayNodes = useMemo(() => {
     const set = new Set(highlightedIds);
+    // Compute topological step order so Canvas nodes show clear Step 1, Step 2, ... badges
+    const stepOrder = new Map<string, number>();
+    const visited = new Set<string>();
+    const queue: string[] = [];
+    nodes.forEach((n) => {
+      if (n.type === "trigger") {
+        visited.add(n.id);
+        queue.push(n.id);
+      }
+    });
+    let step = 1;
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      stepOrder.set(curr, step++);
+      edges
+        .filter((e) => e.source === curr)
+        .forEach((e) => {
+          if (!visited.has(e.target)) {
+            visited.add(e.target);
+            queue.push(e.target);
+          }
+        });
+    }
+    nodes.forEach((n) => {
+      if (!stepOrder.has(n.id)) {
+        stepOrder.set(n.id, step++);
+      }
+    });
+
     return nodes.map((n) => ({
       ...n,
       data: {
@@ -147,9 +200,57 @@ export function FlowBuilder({ initialFlow }: FlowBuilderProps) {
         highlighted: set.has(n.id),
         statsHits: nodeStats.nodeHits[n.id],
         statsRate: nodeStats.nodeRates[n.id],
+        stepNumber: stepOrder.get(n.id),
       },
     }));
-  }, [nodes, highlightedIds, nodeStats]);
+  }, [nodes, edges, highlightedIds, nodeStats]);
+
+  const displayEdges = useMemo(() => {
+    return edges.map((e) => {
+      if (e.sourceHandle === "true") {
+        return {
+          ...e,
+          label: e.label || "Yes",
+          style: { stroke: "#10b981", strokeWidth: 2 },
+          labelStyle: { fill: "#047857", fontWeight: 600, fontSize: 11 },
+          labelBgStyle: { fill: "#ecfdf5", stroke: "#a7f3d0", strokeWidth: 1 },
+          labelBgPadding: [6, 3] as [number, number],
+          labelBgBorderRadius: 6,
+        };
+      }
+      if (e.sourceHandle === "false") {
+        return {
+          ...e,
+          label: e.label || "No",
+          style: { stroke: "#71717a", strokeWidth: 2 },
+          labelStyle: { fill: "#3f3f46", fontWeight: 600, fontSize: 11 },
+          labelBgStyle: { fill: "#f4f4f5", stroke: "#d4d4d8", strokeWidth: 1 },
+          labelBgPadding: [6, 3] as [number, number],
+          labelBgBorderRadius: 6,
+        };
+      }
+      if (e.label) {
+        return {
+          ...e,
+          style: { stroke: "#52525b", strokeWidth: 1.75 },
+          labelStyle: { fill: "#27272a", fontWeight: 500, fontSize: 11 },
+          labelBgStyle: { fill: "#ffffff", stroke: "#e4e4e7", strokeWidth: 1 },
+          labelBgPadding: [6, 3] as [number, number],
+          labelBgBorderRadius: 6,
+        };
+      }
+      return e;
+    });
+  }, [edges]);
+
+  const handleSimpleGraphChange = useCallback(
+    (nextNodes: Node[], nextEdges: Edge[]) => {
+      setDirty(true);
+      setNodes(nextNodes);
+      setEdges(nextEdges);
+    },
+    [setNodes, setEdges]
+  );
 
   const selectedNode = useMemo(() => {
     const found = nodes.find((n) => n.id === selectedNodeId);
@@ -328,6 +429,7 @@ export function FlowBuilder({ initialFlow }: FlowBuilderProps) {
           delete rest.highlighted;
           delete rest.statsHits;
           delete rest.statsRate;
+          delete rest.stepNumber;
           return {
             id: n.id,
             type: n.type,
@@ -415,17 +517,50 @@ export function FlowBuilder({ initialFlow }: FlowBuilderProps) {
           </button>
         </div>
 
-        {/* Right Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Center Mode Switcher: Simple vs Canvas */}
+        <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 border border-zinc-200/80 shrink-0">
           <button
             type="button"
-            onClick={handleAutoLayout}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 transition-colors"
-            title="Neatly arrange nodes left-to-right"
+            onClick={() => {
+              setSelectedNodeId(null);
+              setEditorMode("simple");
+            }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+              editorMode === "simple"
+                ? "bg-white text-zinc-950 shadow-2xs"
+                : "text-zinc-500 hover:text-zinc-900"
+            }`}
           >
-            <LayoutGrid className="w-3.5 h-3.5 text-zinc-400" />
-            Tidy Up
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Simple
           </button>
+          <button
+            type="button"
+            onClick={() => setEditorMode("canvas")}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+              editorMode === "canvas"
+                ? "bg-white text-zinc-950 shadow-2xs"
+                : "text-zinc-500 hover:text-zinc-900"
+            }`}
+          >
+            <Workflow className="w-3.5 h-3.5" />
+            Canvas
+          </button>
+        </div>
+
+        {/* Right Actions */}
+        <div className="flex items-center gap-2 shrink-0">
+          {editorMode === "canvas" && (
+            <button
+              type="button"
+              onClick={handleAutoLayout}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 transition-colors"
+              title="Neatly arrange nodes left-to-right"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-zinc-500" />
+              Auto-Layout
+            </button>
+          )}
 
           <button
             type="button"
@@ -466,93 +601,105 @@ export function FlowBuilder({ initialFlow }: FlowBuilderProps) {
         </div>
       </header>
 
-      {/* Docked Left Step Rail + Light Canvas + Right Panels */}
+      {/* Body: Simple Mode OR Canvas Mode + Optional Simulator */}
       <div className="flex-1 flex min-h-0 w-full">
-        {/* Docked Left Step Rail (never overlaps nodes) */}
-        <div className="w-44 shrink-0 bg-white border-r border-zinc-200/80 p-2.5 space-y-1 overflow-y-auto">
-          <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-400">
-            Add Step
-          </div>
-          {PALETTE_ITEMS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.type}
-                type="button"
-                onClick={() => addNewNode(item.type)}
-                className="w-full flex items-center gap-2.5 p-2 rounded-lg hover:bg-zinc-100 text-left transition-colors group"
-              >
-                <div className="w-7 h-7 rounded-md bg-zinc-100 group-hover:bg-white border border-zinc-200/70 text-zinc-700 flex items-center justify-center shrink-0 transition-colors">
-                  <Icon className="w-3.5 h-3.5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-zinc-900 leading-tight">
-                    {item.label}
-                  </div>
-                  <div className="text-[10px] text-zinc-400 leading-tight">
-                    {item.desc}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex-1 relative bg-[#FAFAFA]">
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-white/95 border border-zinc-200 text-[11px] text-zinc-500">
-            <span>Click a card to edit</span>
-            <span className="text-zinc-300">·</span>
-            <span>Drag dots to connect</span>
-            <span className="text-zinc-300">·</span>
-            <span>⌘S to save</span>
-          </div>
-
-          <ReactFlow
-            style={{ backgroundColor: "#fafafa" }}
-            className="!bg-[#FAFAFA]"
-            nodes={displayNodes}
+        {editorMode === "simple" ? (
+          <SimpleFlowEditor
+            channel={initialFlow.channel}
+            nodes={nodes}
             edges={edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onNodeDragStop={() => setDirty(true)}
-            onNodesDelete={() => setDirty(true)}
-            onEdgesDelete={() => setDirty(true)}
-            onConnect={onConnect}
-            nodeTypes={customNodeTypes}
-            onNodeClick={(_, node) => {
-              setShowSimulator(false);
-              setSelectedNodeId(node.id);
-            }}
-            onPaneClick={() => setSelectedNodeId(null)}
-            fitView
-            fitViewOptions={{ padding: 0.2 }}
-            proOptions={{ hideAttribution: true }}
-            deleteKeyCode={["Backspace", "Delete"]}
-          >
-            <Background
-              variant={BackgroundVariant.Dots}
-              gap={20}
-              size={1}
-              color="#d4d4d8"
-            />
-            <Controls className="!bg-white !border-zinc-200 !rounded-lg !shadow-none" />
-            <MiniMap
-              className="!bg-white !border-zinc-200 !rounded-lg !shadow-none"
-              nodeColor="#e4e4e7"
-              maskColor="rgba(250, 250, 250, 0.7)"
-              nodeStrokeWidth={2}
-            />
-          </ReactFlow>
-        </div>
-
-        {selectedNode && !showSimulator && (
-          <NodeInspector
-            node={selectedNode}
-            onChange={handleNodeDataChange}
-            onDuplicate={handleDuplicateNode}
-            onDelete={handleDeleteNode}
-            onClose={() => setSelectedNodeId(null)}
+            onGraphChange={handleSimpleGraphChange}
+            onSwitchToCanvas={() => setEditorMode("canvas")}
           />
+        ) : (
+          <>
+            {/* Docked Left Step Rail (never overlaps nodes) */}
+            <div className="w-44 shrink-0 bg-white border-r border-zinc-200/80 p-2.5 space-y-1 overflow-y-auto">
+              <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                Add Step
+              </div>
+              {PALETTE_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.type}
+                    type="button"
+                    onClick={() => addNewNode(item.type)}
+                    className="w-full flex items-center gap-2.5 p-2 rounded-lg hover:bg-zinc-100 text-left transition-colors group"
+                  >
+                    <div className="w-7 h-7 rounded-md bg-zinc-100 group-hover:bg-white border border-zinc-200/70 text-zinc-700 flex items-center justify-center shrink-0 transition-colors">
+                      <Icon className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-zinc-900 leading-tight">
+                        {item.label}
+                      </div>
+                      <div className="text-[10px] text-zinc-400 leading-tight">
+                        {item.desc}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex-1 relative bg-[#FAFAFA]">
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-white/95 border border-zinc-200 text-[11px] text-zinc-500">
+                <span>Click a card to edit</span>
+                <span className="text-zinc-300">·</span>
+                <span>Drag dots to connect</span>
+                <span className="text-zinc-300">·</span>
+                <span>⌘S to save</span>
+              </div>
+
+              <ReactFlow
+                style={{ backgroundColor: "#fafafa" }}
+                className="!bg-[#FAFAFA]"
+                nodes={displayNodes}
+                edges={displayEdges}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onNodeDragStop={() => setDirty(true)}
+                onNodesDelete={() => setDirty(true)}
+                onEdgesDelete={() => setDirty(true)}
+                onConnect={onConnect}
+                nodeTypes={customNodeTypes}
+                onNodeClick={(_, node) => {
+                  setShowSimulator(false);
+                  setSelectedNodeId(node.id);
+                }}
+                onPaneClick={() => setSelectedNodeId(null)}
+                fitView
+                fitViewOptions={{ padding: 0.2 }}
+                proOptions={{ hideAttribution: true }}
+                deleteKeyCode={["Backspace", "Delete"]}
+              >
+                <Background
+                  variant={BackgroundVariant.Dots}
+                  gap={20}
+                  size={1}
+                  color="#d4d4d8"
+                />
+                <Controls className="!bg-white !border-zinc-200 !rounded-lg !shadow-none" />
+                <MiniMap
+                  className="!bg-white !border-zinc-200 !rounded-lg !shadow-none"
+                  nodeColor="#e4e4e7"
+                  maskColor="rgba(250, 250, 250, 0.7)"
+                  nodeStrokeWidth={2}
+                />
+              </ReactFlow>
+            </div>
+
+            {selectedNode && !showSimulator && (
+              <NodeInspector
+                node={selectedNode}
+                onChange={handleNodeDataChange}
+                onDuplicate={handleDuplicateNode}
+                onDelete={handleDeleteNode}
+                onClose={() => setSelectedNodeId(null)}
+              />
+            )}
+          </>
         )}
 
         {showSimulator && (
