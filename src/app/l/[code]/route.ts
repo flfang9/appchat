@@ -1,0 +1,64 @@
+import crypto from "node:crypto";
+import { eq } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { db } from "@/db";
+import { attributionEvents, smartLinks } from "@/db/schema";
+import {
+  buildDeferredRedirectUrl,
+  detectMobilePlatform,
+} from "@/lib/attribution";
+
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ code: string }> }
+) {
+  const { code } = await context.params;
+  const link = db
+    .select()
+    .from(smartLinks)
+    .where(eq(smartLinks.code, code))
+    .get();
+
+  if (!link) {
+    return NextResponse.json({ error: "Smart link not found" }, { status: 404 });
+  }
+
+  const ua = request.headers.get("user-agent") || "";
+  const platform = detectMobilePlatform(ua);
+  const now = new Date().toISOString();
+
+  db.update(smartLinks)
+    .set({ clicks: link.clicks + 1 })
+    .where(eq(smartLinks.code, code))
+    .run();
+
+  db.insert(attributionEvents)
+    .values({
+      id: `attr-${crypto.randomUUID().slice(0, 8)}`,
+      clickCode: link.code,
+      flowId: link.flowId,
+      postId: link.postId,
+      contactId: link.contactId,
+      provider: "flowchat",
+      eventType: "click",
+      platform,
+      revenueCents: 0,
+      currency: "USD",
+      productId: null,
+      createdAt: now,
+    })
+    .run();
+
+  const destination = buildDeferredRedirectUrl({
+    platform,
+    iosUrl: link.iosUrl,
+    androidUrl: link.androidUrl,
+    fallbackUrl: link.fallbackUrl,
+    clickCode: link.code,
+    flowId: link.flowId,
+    postId: link.postId,
+    contactId: link.contactId,
+  });
+
+  return NextResponse.redirect(destination, 302);
+}

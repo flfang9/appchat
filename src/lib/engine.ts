@@ -1,0 +1,563 @@
+import crypto from "node:crypto";
+import { and, desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  contacts,
+  executionLogs,
+  flows,
+  messages,
+  smartLinks,
+} from "@/db/schema";
+import { serializeContact, serializeFlow } from "./serializers";
+import {
+  evaluateCondition,
+  interpolate,
+  matchesTrigger,
+  pickPublicReply,
+} from "./rules";
+import type {
+  AbSplitNodeData,
+  ActionNodeData,
+  AiReplyNodeData,
+  ConditionNodeData,
+  ContactRecord,
+  DelayNodeData,
+  ExecutionStepTrace,
+  FlowEdge,
+  FlowNode,
+  FlowRecord,
+  MessageButton,
+  MessageNodeData,
+  MessageRecord,
+  SimulationResult,
+  TriggerNodeData,
+  TriggerType,
+} from "./types";
+
+function fireWebhookAsync(
+  url: string,
+  payload: Record<string, unknown>
+): void {
+  if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
+function buildSmartAiReply(
+  data: AiReplyNodeData,
+  contact: ContactRecord,
+  userText: string
+): string {
+  const fallback = interpolate(
+    data.fallbackText ||
+      "Hey {{first_name}}! Thanks for reaching out — here's the best next step for you:",
+    contact
+  );
+  const lower = userText.toLowerCase();
+  if (lower.includes("price") || lower.includes("cost") || lower.includes("how much")) {
+    return `Hey ${contact.firstName}! Great question on pricing — ${fallback}`;
+  }
+  if (lower.includes("help") || lower.includes("how")) {
+    return `Happy to help, ${contact.firstName}! ${fallback}`;
+  }
+  return fallback;
+}
+
+export interface SimulateInput {
+  contactId: string;
+  eventType:
+    | "dm"
+    | "comment"
+    | "story_reply"
+    | "button_click"
+    | "tt_comment"
+    | "tt_dm";
+  text: string;
+  flowId?: string;
+  postId?: string;
+  buttonId?: string;
+  publicBaseUrl?: string;
+}
+
+function wrapTrackedButtons(
+  buttons: MessageButton[],
+  opts: {
+    flowId: string;
+    postId?: string;
+    contactId: string;
+    publicBaseUrl?: string;
+  }
+): MessageButton[] {
+  const baseUrl = opts.publicBaseUrl;
+  if (!baseUrl) return buttons;
+  const now = new Date().toISOString();
+  return buttons.map((btn) => {
+    if (btn.type !== "url" || !btn.url) return btn;
+    if (btn.url.includes("/l/fc_")) return btn;
+    const code = `fc_${crypto.randomUUID().slice(0, 7)}`;
+    db.insert(smartLinks)
+      .values({
+        code,
+        flowId: opts.flowId,
+        postId: opts.postId ?? null,
+        contactId: opts.contactId,
+        label: btn.label,
+        iosUrl: btn.url,
+        androidUrl: "",
+        fallbackUrl: btn.url,
+        clicks: 0,
+        createdAt: now,
+      })
+      .run();
+    return {
+      ...btn,
+      url: `${baseUrl.replace(/\/$/, "")}/l/${code}`,
+    };
+  });
+}
+
+export function runSimulation(input: SimulateInput): SimulationResult {
+  const contactRow = db
+    .select()
+    .from(contacts)
+    .where(eq(contacts.id, input.contactId))
+    .get();
+
+  if (!contactRow) {
+    throw new Error("Contact not found");
+  }
+
+  const contact = serializeContact(contactRow);
+  const now = new Date().toISOString();
+
+  // 1. Save incoming user message
+  const userMsgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
+  const userMsg: MessageRecord = {
+    id: userMsgId,
+    contactId: contact.id,
+    flowId: input.flowId ?? null,
+    sender: "user",
+    channel: contact.channel,
+    eventType: input.eventType,
+    content: input.text,
+    buttons: [],
+    createdAt: now,
+  };
+
+  db.insert(messages)
+    .values({
+      id: userMsg.id,
+      contactId: userMsg.contactId,
+      flowId: userMsg.flowId,
+      sender: userMsg.sender,
+      channel: userMsg.channel,
+      eventType: userMsg.eventType,
+      content: userMsg.content,
+      buttonsJson: "[]",
+      createdAt: userMsg.createdAt,
+    })
+    .run();
+
+  const generatedMessages: MessageRecord[] = [userMsg];
+  const trace: ExecutionStepTrace[] = [];
+
+  // 2. Load candidate flows
+  const allFlowRows = db.select().from(flows).all().map(serializeFlow);
+  let targetFlow: FlowRecord | undefined;
+  let startNode: FlowNode | undefined;
+  let publicReply: string | undefined;
+  let matchedViaFuzzy = false;
+
+  if (input.eventType === "button_click" && input.buttonId) {
+    const candidates = input.flowId
+      ? allFlowRows.filter((f) => f.id === input.flowId)
+      : allFlowRows;
+
+    for (const flow of candidates) {
+      const btnEdge = flow.edges.find((e) => e.sourceHandle === input.buttonId);
+      if (btnEdge) {
+        targetFlow = flow;
+        startNode = flow.nodes.find((n) => n.id === btnEdge.target);
+        trace.push({
+          nodeId: btnEdge.source,
+          nodeType: "message",
+          label: "Quick Reply Clicked",
+          detail: `User clicked "${input.text}"`,
+        });
+        break;
+      }
+    }
+  } else {
+    const triggerMap: Record<string, TriggerType> = {
+      comment: "ig_comment",
+      dm: "dm_keyword",
+      story_reply: "story_reply",
+      tt_comment: "tt_comment",
+      tt_dm: "tt_dm_keyword",
+    };
+    const triggerType = triggerMap[input.eventType] ?? "dm_keyword";
+
+    const candidates = input.flowId
+      ? allFlowRows.filter((f) => f.id === input.flowId)
+      : allFlowRows.filter((f) => f.status === "active");
+
+    for (const flow of candidates) {
+      for (const n of flow.nodes) {
+        if (n.type !== "trigger") continue;
+        const m = matchesTrigger(n.data as TriggerNodeData, triggerType, input.text);
+        if (m.matched) {
+          targetFlow = flow;
+          startNode = n;
+          matchedViaFuzzy = Boolean(m.viaFuzzy);
+          break;
+        }
+      }
+      if (targetFlow) break;
+    }
+  }
+
+  if (!targetFlow || !startNode) {
+    db.update(contacts)
+      .set({ lastActiveAt: now })
+      .where(eq(contacts.id, contact.id))
+      .run();
+
+    return {
+      matchedFlowId: null,
+      matchedFlowName: null,
+      messages: generatedMessages,
+      trace: [
+        {
+          nodeId: "none",
+          nodeType: "trigger",
+          label: "No Trigger Matched",
+          detail: `No active flow matched "${input.text}" (${input.eventType}).`,
+        },
+      ],
+      updatedContact: { ...contact, lastActiveAt: now },
+    };
+  }
+
+  // Anti-spam per-contact cooldown check (skip only on fresh triggers, not simulator forced flowId)
+  if (startNode.type === "trigger" && !input.flowId) {
+    const trigData = startNode.data as TriggerNodeData;
+    const cooldownHrs = trigData.cooldownHours ?? 0;
+    if (cooldownHrs > 0) {
+      const lastLog = db
+        .select()
+        .from(executionLogs)
+        .where(
+          and(
+            eq(executionLogs.flowId, targetFlow.id),
+            eq(executionLogs.contactId, contact.id)
+          )
+        )
+        .orderBy(desc(executionLogs.createdAt))
+        .get();
+
+      if (lastLog) {
+        const elapsedMs = Date.now() - new Date(lastLog.createdAt).getTime();
+        if (elapsedMs < cooldownHrs * 3600 * 1000) {
+          return {
+            matchedFlowId: targetFlow.id,
+            matchedFlowName: targetFlow.name,
+            messages: generatedMessages,
+            skippedByCooldown: true,
+            trace: [
+              {
+                nodeId: startNode.id,
+                nodeType: "trigger",
+                label: "Anti-Spam Cooldown Active",
+                detail: `Skipped duplicate send (${cooldownHrs}h cooldown for ${contact.username}).`,
+              },
+            ],
+            updatedContact: { ...contact, lastActiveAt: now },
+          };
+        }
+      }
+    }
+  }
+
+  // 3. Traverse the graph
+  let currentNode: FlowNode | undefined = startNode;
+  const visited = new Set<string>();
+  let steps = 0;
+  let waitingForInput = false;
+
+  while (currentNode && steps < 25) {
+    steps++;
+    if (visited.has(currentNode.id)) break;
+    visited.add(currentNode.id);
+
+    const node: FlowNode = currentNode;
+    let nextEdge: FlowEdge | undefined = targetFlow.edges.find(
+      (e) => e.source === node.id && !e.sourceHandle
+    );
+
+    if (node.type === "trigger") {
+      const data = node.data as TriggerNodeData;
+      if (
+        data.triggerType === "ig_comment" ||
+        data.triggerType === "tt_comment"
+      ) {
+        publicReply = pickPublicReply(data, contact);
+      }
+      trace.push({
+        nodeId: node.id,
+        nodeType: "trigger",
+        label: data.label || "Trigger",
+        detail: `${matchedViaFuzzy ? "Fuzzy-matched" : "Matched"} ${
+          data.triggerType
+        } ("${input.text}")${publicReply ? " + rotated public reply" : ""}`,
+      });
+    } else if (node.type === "action") {
+      const data = node.data as ActionNodeData;
+      if (data.actionType === "add_tag" && data.tag) {
+        if (!contact.tags.includes(data.tag)) {
+          contact.tags = [...contact.tags, data.tag];
+        }
+        trace.push({
+          nodeId: node.id,
+          nodeType: "action",
+          label: data.label || "Add Tag",
+          detail: `Added tag #${data.tag}`,
+        });
+      } else if (data.actionType === "remove_tag" && data.tag) {
+        contact.tags = contact.tags.filter((t) => t !== data.tag);
+        trace.push({
+          nodeId: node.id,
+          nodeType: "action",
+          label: data.label || "Remove Tag",
+          detail: `Removed tag #${data.tag}`,
+        });
+      } else if (data.actionType === "set_field" && data.fieldKey) {
+        contact.customFields = {
+          ...contact.customFields,
+          [data.fieldKey]: data.fieldValue ?? "",
+        };
+        trace.push({
+          nodeId: node.id,
+          nodeType: "action",
+          label: data.label || "Set Field",
+          detail: `Set ${data.fieldKey} = "${data.fieldValue ?? ""}"`,
+        });
+      } else if (data.actionType === "http_webhook" && data.webhookUrl) {
+        fireWebhookAsync(data.webhookUrl, {
+          event: "flowchat.action",
+          flowId: targetFlow.id,
+          flowName: targetFlow.name,
+          triggerText: input.text,
+          contact,
+          timestamp: now,
+        });
+        trace.push({
+          nodeId: node.id,
+          nodeType: "action",
+          label: data.label || "HTTP Webhook",
+          detail: `POST ${data.webhookUrl}`,
+        });
+      }
+    } else if (node.type === "condition") {
+      const data = node.data as ConditionNodeData;
+      const passed = evaluateCondition(data, contact, input.text);
+      const handle = passed ? "true" : "false";
+      nextEdge = targetFlow.edges.find(
+        (e) => e.source === node.id && e.sourceHandle === handle
+      );
+      trace.push({
+        nodeId: node.id,
+        nodeType: "condition",
+        label: data.label || "Condition",
+        detail: `${data.field} ${data.operator} "${data.value}" → ${
+          passed ? "YES" : "NO"
+        }`,
+      });
+    } else if (node.type === "ab_split") {
+      const data = node.data as AbSplitNodeData;
+      const pctA = Math.min(95, Math.max(5, data.splitPercentA ?? 50));
+      const roll = Math.random() * 100;
+      const branch = roll < pctA ? "variantA" : "variantB";
+      nextEdge = targetFlow.edges.find(
+        (e) => e.source === node.id && e.sourceHandle === branch
+      );
+      trace.push({
+        nodeId: node.id,
+        nodeType: "ab_split",
+        label: data.label || "A/B Split",
+        detail: `Routed to ${
+          branch === "variantA"
+            ? data.labelA || `Variant A (${pctA}%)`
+            : data.labelB || `Variant B (${100 - pctA}%)`
+        }`,
+      });
+    } else if (node.type === "delay") {
+      const data = node.data as DelayNodeData;
+      trace.push({
+        nodeId: node.id,
+        nodeType: "delay",
+        label: data.label || "Smart Delay",
+        detail: `Simulated wait: ${data.duration} ${data.unit}`,
+      });
+    } else if (node.type === "ai_reply") {
+      const data = node.data as AiReplyNodeData;
+      const renderedText = buildSmartAiReply(data, contact, input.text);
+      const buttons: MessageButton[] =
+        data.ctaLabel && data.ctaUrl
+          ? [
+              {
+                id: `ai-cta-${node.id}`,
+                label: data.ctaLabel,
+                type: "url",
+                url: data.ctaUrl,
+              },
+            ]
+          : [];
+      const botMsgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
+      const msgTs = new Date(Date.now() + steps * 50).toISOString();
+      const botMsg: MessageRecord = {
+        id: botMsgId,
+        contactId: contact.id,
+        flowId: targetFlow.id,
+        sender: "bot",
+        channel: contact.channel,
+        eventType: "dm",
+        content: renderedText,
+        buttons,
+        createdAt: msgTs,
+      };
+      db.insert(messages)
+        .values({
+          id: botMsg.id,
+          contactId: botMsg.contactId,
+          flowId: botMsg.flowId,
+          sender: botMsg.sender,
+          channel: botMsg.channel,
+          eventType: botMsg.eventType,
+          content: botMsg.content,
+          buttonsJson: JSON.stringify(botMsg.buttons),
+          createdAt: botMsg.createdAt,
+        })
+        .run();
+
+      generatedMessages.push(botMsg);
+      trace.push({
+        nodeId: node.id,
+        nodeType: "ai_reply",
+        label: data.label || "AI Smart Reply",
+        detail:
+          renderedText.length > 55
+            ? `${renderedText.slice(0, 55)}…`
+            : renderedText,
+      });
+    } else if (node.type === "message") {
+      const data = node.data as MessageNodeData;
+      const renderedText = interpolate(data.text || "", contact);
+      const trackedButtons = wrapTrackedButtons(data.buttons || [], {
+        flowId: targetFlow.id,
+        postId: input.postId,
+        contactId: contact.id,
+        publicBaseUrl: input.publicBaseUrl,
+      });
+      const botMsgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
+      const msgTs = new Date(Date.now() + steps * 50).toISOString();
+      const botMsg: MessageRecord = {
+        id: botMsgId,
+        contactId: contact.id,
+        flowId: targetFlow.id,
+        sender: "bot",
+        channel: contact.channel,
+        eventType: "dm",
+        content: renderedText,
+        buttons: trackedButtons,
+        createdAt: msgTs,
+      };
+
+      db.insert(messages)
+        .values({
+          id: botMsg.id,
+          contactId: botMsg.contactId,
+          flowId: botMsg.flowId,
+          sender: botMsg.sender,
+          channel: botMsg.channel,
+          eventType: botMsg.eventType,
+          content: botMsg.content,
+          buttonsJson: JSON.stringify(botMsg.buttons),
+          createdAt: botMsg.createdAt,
+        })
+        .run();
+
+      generatedMessages.push(botMsg);
+      trace.push({
+        nodeId: node.id,
+        nodeType: "message",
+        label: data.label || "Send DM",
+        detail:
+          renderedText.length > 60
+            ? `${renderedText.slice(0, 60)}…`
+            : renderedText,
+      });
+
+      const hasQuickReplyBranches = (data.buttons || []).some(
+        (b) =>
+          b.type === "quick_reply" &&
+          targetFlow!.edges.some(
+            (e) => e.source === node.id && e.sourceHandle === b.id
+          )
+      );
+
+      if (hasQuickReplyBranches) {
+        waitingForInput = true;
+        nextEdge = undefined;
+      }
+    }
+
+    if (!nextEdge) break;
+    currentNode = targetFlow.nodes.find((n) => n.id === nextEdge!.target);
+  }
+
+  // 4. Persist contact updates, flow metrics, and execution log
+  const finishedAt = new Date().toISOString();
+  db.update(contacts)
+    .set({
+      tagsJson: JSON.stringify(contact.tags),
+      customFieldsJson: JSON.stringify(contact.customFields),
+      lastActiveAt: finishedAt,
+    })
+    .where(eq(contacts.id, contact.id))
+    .run();
+
+  const isNewTrigger = input.eventType !== "button_click";
+  db.update(flows)
+    .set({
+      triggerCount: targetFlow.triggerCount + (isNewTrigger ? 1 : 0),
+      completedCount: targetFlow.completedCount + (waitingForInput ? 0 : 1),
+      updatedAt: finishedAt,
+    })
+    .where(eq(flows.id, targetFlow.id))
+    .run();
+
+  db.insert(executionLogs)
+    .values({
+      id: `log-${crypto.randomUUID().slice(0, 8)}`,
+      flowId: targetFlow.id,
+      contactId: contact.id,
+      triggerType: input.eventType,
+      triggerText: input.text,
+      nodesExecutedJson: JSON.stringify(trace.map((t) => t.nodeId)),
+      status: waitingForInput ? "waiting" : "completed",
+      createdAt: finishedAt,
+    })
+    .run();
+
+  return {
+    matchedFlowId: targetFlow.id,
+    matchedFlowName: targetFlow.name,
+    publicReply,
+    messages: generatedMessages,
+    trace,
+    updatedContact: { ...contact, lastActiveAt: finishedAt },
+  };
+}

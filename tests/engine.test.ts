@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import test from "node:test";
+import {
+  evaluateCondition,
+  interpolate,
+  levenshtein,
+  matchesTrigger,
+  pickPublicReply,
+  verifyMetaHmac,
+  verifyTikTokHmac,
+} from "../src/lib/rules.ts";
+import type { ContactRecord, TriggerNodeData } from "../src/lib/types.ts";
+
+const sampleContact: ContactRecord = {
+  id: "c-1",
+  firstName: "Sarah",
+  lastName: "Chen",
+  username: "@sarah.creates",
+  avatarColor: "from-zinc-800 to-zinc-900",
+  channel: "instagram",
+  tags: ["vip", "ig-commenter"],
+  customFields: { plan: "pro", source: "reel_comment" },
+  subscribed: true,
+  lastActiveAt: new Date().toISOString(),
+  createdAt: new Date().toISOString(),
+};
+
+test("interpolate replaces first_name, last_name, username, and custom fields", () => {
+  const out = interpolate(
+    "Hey {{first_name}} {{last_name}} ({{username}}) on {{custom.plan}}!",
+    sampleContact
+  );
+  assert.equal(out, "Hey Sarah Chen (@sarah.creates) on pro!");
+});
+
+test("levenshtein computes single-character typos accurately", () => {
+  assert.equal(levenshtein("guide", "gude"), 1);
+  assert.equal(levenshtein("guide", "guid"), 1);
+  assert.equal(levenshtein("link", "lnk"), 1);
+  assert.ok(levenshtein("guide", "hello") >= 3);
+});
+
+test("matchesTrigger supports contains, exact, any, and typo-tolerant fuzzy matching", () => {
+  const trigger: TriggerNodeData = {
+    label: "IG Comment",
+    triggerType: "ig_comment",
+    keywords: ["GUIDE", "LINK"],
+    matchMode: "contains",
+    fuzzyMatch: true,
+  };
+
+  assert.deepEqual(matchesTrigger(trigger, "ig_comment", "send me the GUIDE!"), {
+    matched: true,
+  });
+  assert.deepEqual(matchesTrigger(trigger, "ig_comment", "can i get the gude?"), {
+    matched: true,
+    viaFuzzy: true,
+  });
+  assert.deepEqual(matchesTrigger(trigger, "dm_keyword", "GUIDE"), {
+    matched: false,
+  });
+  assert.deepEqual(matchesTrigger(trigger, "ig_comment", "awesome video!"), {
+    matched: false,
+  });
+
+  const strictTrigger: TriggerNodeData = {
+    ...trigger,
+    fuzzyMatch: false,
+  };
+  assert.deepEqual(matchesTrigger(strictTrigger, "ig_comment", "gude"), {
+    matched: false,
+  });
+});
+
+test("pickPublicReply rotates among publicReplies and interpolates variables", () => {
+  const trigger: TriggerNodeData = {
+    label: "IG Comment",
+    triggerType: "ig_comment",
+    keywords: ["GUIDE"],
+    matchMode: "contains",
+    publicReplies: ["Sent {{first_name}}!", "Check DMs {{username}}!"],
+  };
+  const reply = pickPublicReply(trigger, sampleContact);
+  assert.ok(
+    reply === "Sent Sarah!" || reply === "Check DMs @sarah.creates!",
+    `Unexpected reply: ${reply}`
+  );
+});
+
+test("evaluateCondition checks tags, custom fields, and last message", () => {
+  assert.equal(
+    evaluateCondition(
+      { label: "VIP", field: "tag", operator: "has", value: "vip" },
+      sampleContact,
+      ""
+    ),
+    true
+  );
+  assert.equal(
+    evaluateCondition(
+      { label: "Not VIP", field: "tag", operator: "not_has", value: "vip" },
+      sampleContact,
+      ""
+    ),
+    false
+  );
+  assert.equal(
+    evaluateCondition(
+      {
+        label: "Pro Plan",
+        field: "custom_field",
+        key: "plan",
+        operator: "equals",
+        value: "pro",
+      },
+      sampleContact,
+      ""
+    ),
+    true
+  );
+  assert.equal(
+    evaluateCondition(
+      {
+        label: "Contains pricing",
+        field: "last_message",
+        operator: "contains",
+        value: "pricing",
+      },
+      sampleContact,
+      "What is your PRICING?"
+    ),
+    true
+  );
+});
+
+test("verifyMetaHmac validates X-Hub-Signature-256 properly", () => {
+  const body = JSON.stringify({ object: "instagram" });
+  const secret = "test-app-secret";
+  const sig =
+    "sha256=" +
+    crypto.createHmac("sha256", secret).update(body, "utf8").digest("hex");
+
+  assert.equal(verifyMetaHmac(body, sig, secret), true);
+  assert.equal(verifyMetaHmac(body, "sha256=deadbeef", secret), false);
+  assert.equal(verifyMetaHmac(body, null, secret), false);
+  assert.equal(verifyMetaHmac(body, null, ""), true);
+});
+
+test("verifyTikTokHmac validates tiktok-signature properly", () => {
+  const body = JSON.stringify({ event: "comment.create" });
+  const secret = "tt-secret";
+  const ts = "1733450000";
+  const hash = crypto
+    .createHmac("sha256", secret)
+    .update(`${ts}.${body}`, "utf8")
+    .digest("hex");
+
+  assert.equal(verifyTikTokHmac(body, `t=${ts},s=${hash}`, secret), true);
+  assert.equal(verifyTikTokHmac(body, `t=${ts},s=badhash`, secret), false);
+  assert.equal(verifyTikTokHmac(body, null, secret), false);
+});
