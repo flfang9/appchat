@@ -39,6 +39,7 @@ export interface PostAutomationInput {
   trackedUrl?: string;
   tone?: PostAutomationTone;
   warmOpener?: boolean;
+  winningOpenerHint?: string;
 }
 
 export interface PostAutomationGraph {
@@ -232,6 +233,7 @@ export function buildPostAutomationGraph(
   };
 
   const greeting = openerGreeting(tone);
+  const openerHint = input.winningOpenerHint?.trim();
 
   if (goal === "coaching_qualify") {
     const aiContextBlock = [
@@ -388,7 +390,9 @@ export function buildPostAutomationGraph(
         position: { x: 400, y: 130 },
         data: {
           label: "Warm Opener (Linkless)",
-          text: `${greeting} Saw your "${keyword}" comment on ${shortTopic} — want me to send over the link?`,
+          text:
+            openerHint ||
+            `${greeting} Saw your "${keyword}" comment on ${shortTopic} — want me to send over the link?`,
           buttons: [
             {
               id: "b-warm",

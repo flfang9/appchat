@@ -132,6 +132,20 @@ function initializeDatabase() {
       product_id TEXT,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS playbook_memories (
+      id TEXT PRIMARY KEY,
+      signal TEXT NOT NULL,
+      pattern TEXT NOT NULL,
+      winning_reply TEXT NOT NULL,
+      source_flow_id TEXT,
+      source_contact_id TEXT,
+      revenue_cents INTEGER NOT NULL DEFAULT 0,
+      conversions INTEGER NOT NULL DEFAULT 1,
+      uses INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // Safe, concurrency-tolerant column migrations for existing local SQLite databases

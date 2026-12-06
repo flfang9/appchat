@@ -105,3 +105,17 @@ export const attributionEvents = sqliteTable("attribution_events", {
   productId: text("product_id"),
   createdAt: text("created_at").notNull(),
 });
+
+export const playbookMemories = sqliteTable("playbook_memories", {
+  id: text("id").primaryKey(),
+  signal: text("signal").notNull(),
+  pattern: text("pattern").notNull(),
+  winningReply: text("winning_reply").notNull(),
+  sourceFlowId: text("source_flow_id"),
+  sourceContactId: text("source_contact_id"),
+  revenueCents: integer("revenue_cents").notNull().default(0),
+  conversions: integer("conversions").notNull().default(1),
+  uses: integer("uses").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});

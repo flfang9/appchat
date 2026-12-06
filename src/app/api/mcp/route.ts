@@ -5,8 +5,10 @@ import { db } from "@/db";
 import {
   attributionEvents,
   contacts,
+  executionLogs,
   flows,
   messages,
+  playbookMemories,
   smartLinks,
 } from "@/db/schema";
 import { serializeContact, serializeFlow, serializeMessage } from "@/lib/serializers";
@@ -33,6 +35,11 @@ import {
   type PostAutomationTone,
   type PostContext,
 } from "@/lib/post-automation";
+import {
+  applyFlowOptimization,
+  computeFlowLearningMetrics,
+  formatPlaybookContext,
+} from "@/lib/learning";
 import { interpolate } from "@/lib/rules";
 
 const MCP_TOOLS = [
@@ -338,6 +345,11 @@ const MCP_TOOLS = [
           type: "boolean",
           description: "Use anti-ban 2-step linkless warm opener (default true)",
         },
+        winningOpenerHint: {
+          type: "string",
+          description:
+            "Optional proven opener phrasing from Playbook Memory to reuse for this post",
+        },
         publishNow: {
           type: "boolean",
           description:
@@ -423,6 +435,79 @@ const MCP_TOOLS = [
         flowId: { type: "string", description: "Optional specific flow ID to test" },
       },
       required: ["contactId", "eventType", "text"],
+    },
+  },
+  {
+    name: "get_learning_report",
+    description:
+      "Compute the recursive self-improvement report: ranks flows and postContext topics by $/DM, CTR, conversions, and opt-out rate, surfaces playbook memories, and emits concrete copy & anti-ban calibration recommendations.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "save_playbook_win",
+    description:
+      "Persist a proven, high-converting 1:1 DM reply or warm opener into Playbook Memory so future AI drafts and new post automations reuse what actually converts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        signal: {
+          type: "string",
+          description:
+            'Intent signal or category, e.g. "buying_intent", "pricing", "android_request", "opener"',
+        },
+        pattern: {
+          type: "string",
+          description: "Short label describing why this reply worked",
+        },
+        winningReply: {
+          type: "string",
+          description: "Exact proven reply or Spintax template text",
+        },
+        revenueCents: {
+          type: "number",
+          description: "Optional attributed revenue in cents (default 0)",
+        },
+        conversions: {
+          type: "number",
+          description: "Optional conversion count (default 1)",
+        },
+        sourceFlowId: { type: "string", description: "Optional originating flow ID" },
+        sourceContactId: { type: "string", description: "Optional originating contact ID" },
+      },
+      required: ["signal", "pattern", "winningReply"],
+    },
+  },
+  {
+    name: "optimize_flow",
+    description:
+      "Apply empirical copy/Spintax/public-reply mutations to an existing flow while preserving edges, tracked buttons, and postContext. Optionally widens anti-ban jitter and trims hourly cap when autoCalibrateSafety is true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        flowId: { type: "string", description: "Target flow ID to optimize" },
+        openerMessage: {
+          type: "string",
+          description: "New warm opener DM copy (supports Spintax & {{first_name}})",
+        },
+        deliveryMessage: {
+          type: "string",
+          description: "New follow-up delivery DM copy",
+        },
+        publicReplies: {
+          type: "array",
+          items: { type: "string" },
+          description: "Updated rotating public comment reply variations",
+        },
+        autoCalibrateSafety: {
+          type: "boolean",
+          description:
+            "If true, automatically widens humanized jitter (+2s/+4s) and trims maxDmsPerHour by 20% to reduce opt-outs",
+        },
+      },
+      required: ["flowId"],
     },
   },
 ];
@@ -786,12 +871,24 @@ async function handleToolCall(
       }
     }
 
+    // Auto-load matching Playbook Memories based on inbound message signals
+    const inboundSignals = thread
+      .filter((m) => m.sender === "user")
+      .flatMap((m) => classifyMessageSignals(m.content));
+    const allMemories = db
+      .select()
+      .from(playbookMemories)
+      .orderBy(desc(playbookMemories.revenueCents))
+      .all();
+    const playbookContext = formatPlaybookContext(allMemories, inboundSignals);
+
     const draft = await generateDynamicAiReply({
       contact,
       recentMessages: thread,
       systemPrompt: args.systemPrompt ? String(args.systemPrompt) : undefined,
       tone: args.tone ? String(args.tone) : undefined,
       postContext,
+      playbookContext: playbookContext || undefined,
     });
 
     if (args.saveDraft === true) {
@@ -1136,6 +1233,9 @@ async function handleToolCall(
           : undefined,
       warmOpener:
         typeof args.warmOpener === "boolean" ? args.warmOpener : true,
+      winningOpenerHint: args.winningOpenerHint
+        ? String(args.winningOpenerHint)
+        : undefined,
     });
 
     const flowStatus: "active" | "draft" =
@@ -1258,6 +1358,128 @@ async function handleToolCall(
       postId,
       postUrl: postUrl || null,
       editorUrl: `${origin}/flows/${flowId}`,
+    };
+  }
+
+  if (name === "get_learning_report") {
+    const allFlows = db.select().from(flows).all().map(serializeFlow);
+    const allRuns = db.select().from(executionLogs).all();
+    const allLinks = db.select().from(smartLinks).all();
+    const allContacts = db.select().from(contacts).all().map(serializeContact);
+    const allEvents = db.select().from(attributionEvents).all();
+    const allMemories = db
+      .select()
+      .from(playbookMemories)
+      .orderBy(desc(playbookMemories.revenueCents))
+      .all();
+
+    return computeFlowLearningMetrics({
+      flows: allFlows,
+      runs: allRuns,
+      smartLinks: allLinks,
+      contacts: allContacts,
+      events: allEvents,
+      memories: allMemories,
+    });
+  }
+
+  if (name === "save_playbook_win") {
+    const signal = String(args.signal || "").trim();
+    const pattern = String(args.pattern || "").trim();
+    const winningReply = String(args.winningReply || "").trim();
+    if (!signal || !pattern || !winningReply) {
+      return { error: "signal, pattern, and winningReply are all required." };
+    }
+    const now = new Date().toISOString();
+    const id = `mem-${crypto.randomUUID().slice(0, 8)}`;
+    const revenueCents =
+      typeof args.revenueCents === "number" && Number.isFinite(args.revenueCents)
+        ? Math.max(0, Math.round(args.revenueCents))
+        : 0;
+    const conversions =
+      typeof args.conversions === "number" && Number.isFinite(args.conversions)
+        ? Math.max(1, Math.round(args.conversions))
+        : 1;
+
+    db.insert(playbookMemories)
+      .values({
+        id,
+        signal,
+        pattern,
+        winningReply,
+        sourceFlowId: args.sourceFlowId ? String(args.sourceFlowId) : null,
+        sourceContactId: args.sourceContactId
+          ? String(args.sourceContactId)
+          : null,
+        revenueCents,
+        conversions,
+        uses: 0,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    return {
+      ok: true,
+      id,
+      signal,
+      pattern,
+      winningReply,
+      revenueCents,
+      conversions,
+    };
+  }
+
+  if (name === "optimize_flow") {
+    const flowId = String(args.flowId || "").trim();
+    if (!flowId) {
+      return { error: "flowId is required." };
+    }
+    const row = db.select().from(flows).where(eq(flows.id, flowId)).get();
+    if (!row) {
+      return { error: `Flow not found: ${flowId}` };
+    }
+
+    const parsed = serializeFlow(row);
+    const { nodes: nextNodes, changes } = applyFlowOptimization(parsed.nodes, {
+      openerMessage: args.openerMessage ? String(args.openerMessage) : undefined,
+      deliveryMessage: args.deliveryMessage
+        ? String(args.deliveryMessage)
+        : undefined,
+      publicReplies: Array.isArray(args.publicReplies)
+        ? args.publicReplies.map(String)
+        : undefined,
+    });
+
+    if (changes.length > 0) {
+      db.update(flows)
+        .set({
+          nodesJson: JSON.stringify(nextNodes),
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(flows.id, flowId))
+        .run();
+    }
+
+    let safetyCalibrated = false;
+    let updatedPolicy = null;
+    if (args.autoCalibrateSafety === true) {
+      const current = getSafetyPolicy();
+      updatedPolicy = setSafetyPolicy({
+        maxDmsPerHour: Math.max(20, Math.round(current.maxDmsPerHour * 0.8)),
+        jitterMinSec: Math.min(30, current.jitterMinSec + 2),
+        jitterMaxSec: Math.min(60, current.jitterMaxSec + 4),
+        requireWarmOpener: true,
+      });
+      safetyCalibrated = true;
+    }
+
+    return {
+      ok: true,
+      flowId,
+      changes,
+      safetyCalibrated,
+      ...(updatedPolicy ? { policy: updatedPolicy } : {}),
     };
   }
 

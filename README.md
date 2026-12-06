@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![MCP Tools](https://img.shields.io/badge/MCP_Tools-18-10B981)](./src/app/api/mcp/route.ts)
+[![MCP Tools](https://img.shields.io/badge/MCP_Tools-21-10B981)](./src/app/api/mcp/route.ts)
 
 Self-hosted, local-first DM automation and 1:1 conversational intelligence for creators, indie hackers, and subscription mobile apps. Run Comment-to-DM funnels with built-in anti-ban guardrails, let AI agents read and reply to 1:1 DMs over MCP, and attribute real App Store / Play Store installs, trials, and MRR back to every Reel, TikTok, and keyword — with zero monthly SaaS tax.
 
@@ -16,7 +16,7 @@ Self-hosted, local-first DM automation and 1:1 conversational intelligence for c
 ## Core Capabilities
 
 ### 1. Post-Context MCP Automation (Upcoming & Live Videos)
-Feed an **upcoming ("coming up next")** or **already-live** Reel/TikTok's script, hook, or caption straight into AppChat's **18-tool MCP server** (`/api/mcp`) — your AI agent builds the entire context-aware DM funnel automatically:
+Feed an **upcoming ("coming up next")** or **already-live** Reel/TikTok's script, hook, or caption straight into AppChat's **21-tool MCP server** (`/api/mcp`) — your AI agent builds the entire context-aware DM funnel automatically:
 - **`build_post_automation`**: Reads your video's `caption`, `hook`, `transcript`, and `topic`, auto-extracts the CTA keyword (e.g. `comment "START"` → `START`), generates context-aware rotating public replies + 2-step warm openers (or a multi-branch coaching/qualification funnel for `goal: "coaching_qualify"`), mints a tracked `/l/[code]` smart link, and saves `postContext` directly on the flow.
 - **`bind_post_to_flow`**: Pre-arm an automation while a video is still `"upcoming"`, then bind the real `postId` + `postUrl` and activate it in 1 tool call the moment the post goes live.
 - **Context-Aware 1:1 AI Replies**: `draft_reply` and BYOK OpenAI/Anthropic Smart Replies automatically inject the video's `postContext`, so follow-up 1:1 DMs know the exact Reel or TikTok the commenter just watched.
@@ -158,15 +158,16 @@ Uses the bundled zero-dependency Node bridge at `bin/appchat-mcp.mjs`:
    - Set **hourly and daily DM velocity caps**, **humanized jitter delays**, and per-contact cooldowns.
    - AppChat automatically enforces the hard **`STOP` opt-out guard** and **auto-pauses automation** on any thread where a human or AI agent takes over 1:1.
 
-4. **Manage Live 1:1 Conversations & Agent Intelligence (`/inbox` + 18 MCP Tools):**
+4. **Manage Live 1:1 Conversations & Agent Intelligence (`/inbox` + 21 MCP Tools):**
    - View all Instagram and TikTok threads with Meta's 24-hour messaging window countdown, contact tags, custom fields, and attributed revenue.
-   - Let your agents triage DMs, draft replies, and pull per-Reel MRR across all 18 MCP tools:
+   - Let your agents triage DMs, draft replies, run recursive self-improvement loops (`get_learning_report` → `save_playbook_win` → `optimize_flow`), and pull per-Reel MRR across all 21 MCP tools:
 
 | Category | Tools |
 | --- | --- |
 | **1:1 Messaging Intelligence & Replies** | `list_conversations`, `get_thread`, `search_messages`, `get_conversation_insights`, `send_dm`, `draft_reply`, `update_contact` |
 | **Anti-Ban Safety & Human/Agent Takeover** | `get_safety_status`, `set_safety_policy`, `pause_contact_automation` |
 | **Campaigns, Post Context & Attribution** | `list_flows`, `create_campaign`, `build_post_automation`, `bind_post_to_flow`, `get_revenue`, `top_posts`, `export_contacts`, `simulate_inbound` |
+| **Recursive Self-Improvement & Playbook Memory** | `get_learning_report`, `save_playbook_win`, `optimize_flow` |
 
 ---
 

@@ -9,6 +9,7 @@ export interface DynamicReplyInput {
   fallbackText?: string;
   tone?: string;
   postContext?: PostContext | null;
+  playbookContext?: string;
 }
 
 export async function generateDynamicAiReply(
@@ -47,6 +48,7 @@ export async function generateDynamicAiReply(
       "You are a concise, friendly mobile app founder replying 1:1 in Instagram/TikTok DMs. Keep replies under 2 short sentences, natural, human, never spammy or robotic.",
     input.tone ? `Tone: ${input.tone}` : "",
     postContextBlock,
+    input.playbookContext?.trim() ? input.playbookContext.trim() : "",
     `Contact: ${input.contact.firstName} (${input.contact.username}), tags: [${input.contact.tags.join(", ")}], memory: ${JSON.stringify(input.contact.customFields)}`,
   ]
     .filter(Boolean)

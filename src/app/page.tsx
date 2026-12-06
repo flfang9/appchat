@@ -210,7 +210,7 @@ export default function DashboardPage() {
               <div className="flex items-center gap-2 text-xs font-medium text-zinc-950">
                 <span>1:1 Agent Intelligence · MCP Server</span>
                 <span className="px-1.5 py-0.5 rounded bg-white border border-zinc-200/80 font-mono text-[10px] text-zinc-600">
-                  18 tools
+                  21 tools
                 </span>
               </div>
               <div className="text-[11px] text-zinc-500 truncate">

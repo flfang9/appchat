@@ -766,7 +766,7 @@ export default function SettingsPage() {
           >
             <div>
               <div className="text-xs font-semibold text-zinc-950">
-                Agent Intelligence &amp; MCP Server (18 Tools)
+                Agent Intelligence &amp; MCP Server (21 Tools)
               </div>
               <div className="text-[11px] text-zinc-400">
                 Connect Claude Code, Cursor, or custom AI agents for 1:1 DM reading, anti-ban guardrails, takeover &amp; replies
