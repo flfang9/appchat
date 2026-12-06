@@ -540,7 +540,7 @@ export function runSimulation(input: SimulateInput): SimulationResult {
         });
       } else if (data.actionType === "http_webhook" && data.webhookUrl) {
         fireWebhookAsync(data.webhookUrl, {
-          event: "flowchat.action",
+          event: "appchat.action",
           flowId: targetFlow.id,
           flowName: targetFlow.name,
           triggerText: input.text,

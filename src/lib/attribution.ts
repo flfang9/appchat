@@ -32,7 +32,7 @@ export function buildDeferredRedirectUrl(params: {
 
   try {
     const url = new URL(base);
-    // 1. FlowChat click attribution
+    // 1. AppChat click attribution
     url.searchParams.set("fc_click", params.clickCode);
     if (params.flowId) url.searchParams.set("fc_flow", params.flowId);
     if (params.postId) url.searchParams.set("fc_post", params.postId);
@@ -114,10 +114,26 @@ export function normalizeMobileWebhook(
       revenueCents,
       currency: String(ev.currency || "USD"),
       productId: ev.product_id ? String(ev.product_id) : null,
-      clickCode: attrs.$flowchat_click?.value || attrs.fc_click?.value || null,
-      contactId: attrs.$flowchat_contact?.value || attrs.fc_contact?.value || null,
-      flowId: attrs.$flowchat_flow?.value || attrs.fc_flow?.value || null,
-      postId: attrs.$flowchat_post?.value || attrs.fc_post?.value || null,
+      clickCode:
+        attrs.$appchat_click?.value ||
+        attrs.$flowchat_click?.value ||
+        attrs.fc_click?.value ||
+        null,
+      contactId:
+        attrs.$appchat_contact?.value ||
+        attrs.$flowchat_contact?.value ||
+        attrs.fc_contact?.value ||
+        null,
+      flowId:
+        attrs.$appchat_flow?.value ||
+        attrs.$flowchat_flow?.value ||
+        attrs.fc_flow?.value ||
+        null,
+      postId:
+        attrs.$appchat_post?.value ||
+        attrs.$flowchat_post?.value ||
+        attrs.fc_post?.value ||
+        null,
     };
   }
 

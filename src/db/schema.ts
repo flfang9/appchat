@@ -97,7 +97,7 @@ export const attributionEvents = sqliteTable("attribution_events", {
   flowId: text("flow_id"),
   postId: text("post_id"),
   contactId: text("contact_id"),
-  provider: text("provider").notNull().default("flowchat"),
+  provider: text("provider").notNull().default("appchat"),
   eventType: text("event_type").notNull(), // click | install | trial_started | purchase
   platform: text("platform").notNull().default("ios"), // ios | android | web
   revenueCents: integer("revenue_cents").notNull().default(0),

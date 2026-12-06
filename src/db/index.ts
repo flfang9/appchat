@@ -124,7 +124,7 @@ function initializeDatabase() {
       flow_id TEXT,
       post_id TEXT,
       contact_id TEXT,
-      provider TEXT NOT NULL DEFAULT 'flowchat',
+      provider TEXT NOT NULL DEFAULT 'appchat',
       event_type TEXT NOT NULL,
       platform TEXT NOT NULL DEFAULT 'ios',
       revenue_cents INTEGER NOT NULL DEFAULT 0,

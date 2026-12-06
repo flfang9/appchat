@@ -200,7 +200,7 @@ export default function AttributionPage() {
   const mcpConfig = JSON.stringify(
     {
       mcpServers: {
-        flowchat: {
+        appchat: {
           url: mcpUrl,
         },
       },
@@ -211,9 +211,9 @@ export default function AttributionPage() {
   const swiftSnippet = `// Forward AppChat click params to RevenueCat
 if let click = url.queryItem("fc_click") {
   Purchases.shared.attribution.setAttributes([
-    "$flowchat_click": click,
-    "$flowchat_flow": url.queryItem("fc_flow") ?? "",
-    "$flowchat_post": url.queryItem("fc_post") ?? ""
+    "$appchat_click": click,
+    "$appchat_flow": url.queryItem("fc_flow") ?? "",
+    "$appchat_post": url.queryItem("fc_post") ?? ""
   ])
 }`;
 

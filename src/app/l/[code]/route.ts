@@ -39,7 +39,7 @@ export async function GET(
       flowId: link.flowId,
       postId: link.postId,
       contactId: link.contactId,
-      provider: "flowchat",
+      provider: "appchat",
       eventType: "click",
       platform,
       revenueCents: 0,

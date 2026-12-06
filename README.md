@@ -7,7 +7,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![MCP Tools](https://img.shields.io/badge/MCP_Tools-16-10B981)](./src/app/api/mcp/route.ts)
 
-Self-hosted, local-first DM automation and 1:1 conversational intelligence for creators, indie hackers, and subscription mobile apps. Run ManyChat-grade Comment-to-DM funnels, let AI agents read and reply to 1:1 DMs over MCP, and attribute real App Store / Play Store installs, trials, and MRR back to every Reel, TikTok, and keyword — with zero monthly SaaS tax.
+Self-hosted, local-first DM automation and 1:1 conversational intelligence for creators, indie hackers, and subscription mobile apps. Run Comment-to-DM funnels with built-in anti-ban guardrails, let AI agents read and reply to 1:1 DMs over MCP, and attribute real App Store / Play Store installs, trials, and MRR back to every Reel, TikTok, and keyword — with zero monthly SaaS tax.
 
 **Stack:** Next.js 16 (App Router) · React Flow (`@xyflow/react`) · Tailwind CSS 4 · SQLite + Drizzle ORM · TypeScript
 
@@ -16,19 +16,19 @@ Self-hosted, local-first DM automation and 1:1 conversational intelligence for c
 ## Core Capabilities
 
 ### 1. Visual Flow Builder & Anti-Ban DM Engine
-Design and test automations on a drag-and-drop canvas (`/flows`) with 7 node types (`Trigger`, `Message`, `Condition`, `A/B Split`, `AI Smart Reply`, `Action`, `Delay`), 1-click Auto-Layout, live per-node conversion stats, and a built-in Instagram/TikTok Simulator (`/simulator`).
+Build and test automations on a drag-and-drop canvas (`/flows`) with 7 node types (`Trigger`, `Message`, `Condition`, `A/B Split`, `AI Smart Reply`, `Action`, `Delay`), 1-click Auto-Layout, live per-node conversion stats, and an interactive Simulator (`/simulator`).
 
 Built-in account safety and deliverability primitives:
 - **Spintax message variation (`{Hey|Hi|Yo}`)** so outbound DMs never look copy-pasted.
-- **2-step warm openers** that ask a quick question before dropping a link, boosting reply rates and keeping accounts out of spam filters.
-- **Rotating public comment replies** to prevent Meta from flagging repetitive bot replies on Reels and posts.
-- **Levenshtein fuzzy keyword triggers** so typos (`"gude"`, `"guid"`, `"lnk"`) still convert.
+- **2-step linkless warm openers** that ask a quick question before sending a link, lifting reply rates and keeping accounts out of spam filters.
+- **Rotating public comment replies** to prevent platforms from flagging repetitive bot replies on Reels and posts.
+- **Levenshtein fuzzy keyword triggers** so typos (`"gude"`, `"guid"`, `"lnk"`) still match.
 - **Hard `STOP` opt-out guard** that immediately suppresses automated DMs for opted-out contacts.
-- **Hourly & daily velocity caps + humanized jitter** to throttle bursty viral spikes naturally.
+- **Hourly & daily velocity caps + humanized jitter** to smooth out viral comment spikes naturally.
 - **Auto-pause on human/agent 1:1 takeover** so flows never talk over a live conversation in `/inbox` (with Meta 24-hour messaging window tracking and multi-account support).
 
 ### 2. 1:1 Messaging Intelligence for AI Agents
-Give Claude Code, Cursor, Claude Desktop, or custom autonomous agents full read/write access to your 1:1 Instagram & TikTok inbox:
+Give Claude Code, Cursor, Claude Desktop, or custom agents full read/write access to your 1:1 Instagram & TikTok inbox:
 - **16-tool Streamable HTTP MCP Server (`/api/mcp`)** implementing JSON-RPC 2.0.
 - **Zero-dependency stdio bridge (`bin/appchat-mcp.mjs`)** for local desktop/CLI MCP clients.
 - **Real-time outbound Agent Webhooks (`AGENT_WEBHOOK_URL`)** pushing inbound DMs, comments, and thread context to your agent backend as they arrive.
@@ -38,38 +38,79 @@ Give Claude Code, Cursor, Claude Desktop, or custom autonomous agents full read/
 Most DM tools stop at *"DM sent."* AppChat closes the loop from social engagement to paid MRR (`/attribution`):
 - **OS-aware Smart Deep Links (`/l/[code]`)** minted per commenter and per post, automatically routing iOS vs. Android vs. web fallback.
 - **Native campaign parameters**: injects Apple `ct=` campaign tokens on `apps.apple.com`, standard UTMs (compatible with RevenueCat Funnels & Adapty FunnelFox), and deferred `fc_click` / `fc_flow` / `fc_post` params.
-- **Native subscription webhooks (`/api/webhooks/mobile`)** for **Adapty**, **RevenueCat**, **Superwall**, and custom JSON payloads — auto-tagging contacts (`#app-installed`, `#trial-started`, `#paid-subscriber`) and calculating per-flow ROI and `$/DM`.
+- **Native subscription webhooks (`/api/webhooks/mobile`)** for **Adapty**, **RevenueCat**, **Superwall**, and custom JSON payloads — auto-tagging contacts (`#app-installed`, `#trial-started`, `#paid-subscriber`) and tracking per-flow ROI and `$/DM`.
 
 ---
 
-## Quick Start
+## Setup Guide
+
+### Prerequisites
+- **Node.js 20+** and **npm**
+- *(Optional)* An Instagram Professional account + Meta Developer App for live Instagram webhooks
+- *(Optional)* An approved TikTok Business Developer app for live TikTok webhooks
+- *(Optional)* A tunnel (`cloudflared`, `ngrok`) or cloud host (Railway, Fly.io, VPS) to receive public HTTPS webhooks
+
+### 1. Install & Run Locally
 
 ```bash
-git clone https://github.com/flfang9/flowchat.git
-cd flowchat
+git clone https://github.com/flfang9/appchat.git
+cd appchat
 npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). On first boot, SQLite (`./data/manychat.db`) auto-initializes a clean database with zero mock data, ready for your first flow or webhook.
+Open [http://localhost:3000](http://localhost:3000). On first boot, SQLite (`./data/manychat.db`) auto-initializes a completely empty database with **zero mock or seed data**, ready for your first flow and real webhooks.
 
 > **Local-first & private:** `./data/` and `.env.local` are gitignored so your contacts, message history, and API tokens stay strictly on your machine.
 
-### Scripts
+### 2. Configure Environment Variables (`.env.local`)
+
+Copy `.env.example` to `.env.local` (or enter credentials directly in the `/settings` UI):
 
 ```bash
-npm run dev     # Start local development server
-npm run build   # Production build + strict TypeScript check
-npm run lint    # ESLint audit
-npm test        # Unit tests (flow engine, anti-ban safety, attribution & intelligence)
+cp .env.example .env.local
 ```
 
----
+| Variable | Purpose |
+| --- | --- |
+| `INSTAGRAM_ACCESS_TOKEN` | Instagram Professional token (`IGAA...` Instagram Login or `EA...` Meta Unified Login) |
+| `INSTAGRAM_ACCOUNT_ID` | Instagram Business/Creator Account ID (or `me` to auto-detect on Test) |
+| `INSTAGRAM_APP_SECRET` | Meta App Secret for `X-Hub-Signature-256` webhook HMAC verification |
+| `INSTAGRAM_VERIFY_TOKEN` | Webhook verification token (defaults to `appchat-verify-token`) |
+| `TIKTOK_ACCESS_TOKEN` | TikTok Business Messaging API access token |
+| `TIKTOK_BUSINESS_ID` | TikTok Business Account ID |
+| `TIKTOK_CLIENT_SECRET` | TikTok client secret for webhook signature verification |
+| `AGENT_WEBHOOK_URL` | Optional URL receiving real-time `POST` events on inbound 1:1 DMs & comments |
+| `OPENAI_API_KEY` | Optional BYOK key for AI Smart Reply & `draft_reply` |
+| `ANTHROPIC_API_KEY` | Optional BYOK key for AI Smart Reply & `draft_reply` |
 
-## Connecting AI Agents (MCP + Webhooks)
+### 3. Connect Instagram (Meta Graph API)
+1. Expose your local server over HTTPS (e.g. `cloudflared tunnel --url http://localhost:3000`) or deploy to Railway, Fly.io, or a VPS.
+2. In [Meta for Developers](https://developers.facebook.com/apps/), create an app with the **Manage messaging & content on Instagram** use case.
+3. Under **Instagram API setup**:
+   - **Callback URL:** `https://<your-domain>/api/webhooks/instagram`
+   - **Verify Token:** `appchat-verify-token` (or your custom `INSTAGRAM_VERIFY_TOKEN`)
+   - Subscribe to the `messages` and `comments` webhook fields
+   - Generate an access token for your Instagram Professional account
+4. Open `/settings`, paste your credentials, and click **Test Connection**.
 
-### Claude Code / Cursor (Streamable HTTP)
+### 4. Connect TikTok (Optional)
+TikTok restricts Comment-to-DM and Business Messaging APIs to approved **TikTok Business Developer** apps connected to a **TikTok Business Account**.
+1. Set your TikTok webhook URL to `https://<your-domain>/api/webhooks/tiktok`.
+2. Add `TIKTOK_ACCESS_TOKEN`, `TIKTOK_BUSINESS_ID`, and `TIKTOK_CLIENT_SECRET` in `/settings` or `.env.local`.
 
+### 5. Connect Mobile Revenue Webhooks (Adapty / RevenueCat / Superwall)
+Point your subscription webhook destination to:
+
+```text
+POST https://<your-domain>/api/webhooks/mobile
+```
+
+In your iOS/Android app, forward the `fc_click`, `fc_flow`, and `fc_post` query params from `/l/[code]` deep links to your attribution SDK (e.g. `$appchat_click` / `fc_click` in RevenueCat, Adapty `custom_attributes`, or Superwall `userAttributes`). AppChat automatically attributes installs, trials, and purchases back to the originating contact, flow, and post.
+
+### 6. Connect AI Agents (MCP)
+
+#### Claude Code / Cursor (Streamable HTTP)
 Add to your `.mcp.json` or Cursor MCP settings:
 
 ```json
@@ -82,8 +123,7 @@ Add to your `.mcp.json` or Cursor MCP settings:
 }
 ```
 
-### Claude Desktop / Local Agents (Stdio Bridge)
-
+#### Claude Desktop / Local Agents (Stdio Bridge)
 Uses the bundled zero-dependency Node bridge at `bin/appchat-mcp.mjs`:
 
 ```json
@@ -91,7 +131,7 @@ Uses the bundled zero-dependency Node bridge at `bin/appchat-mcp.mjs`:
   "mcpServers": {
     "appchat": {
       "command": "node",
-      "args": ["/absolute/path/to/flowchat/bin/appchat-mcp.mjs"],
+      "args": ["/absolute/path/to/appchat/bin/appchat-mcp.mjs"],
       "env": {
         "APPCHAT_URL": "http://localhost:3000"
       }
@@ -100,7 +140,25 @@ Uses the bundled zero-dependency Node bridge at `bin/appchat-mcp.mjs`:
 }
 ```
 
-### All 16 MCP Tools
+---
+
+## How to Use AppChat
+
+1. **Create a Campaign (`/flows`):**
+   - Start from a template on the dashboard, use the **Instant Comment-to-DM** bar, or drag nodes onto the visual canvas.
+   - Use **2-step linkless warm openers** (first DM asks a short Spintax question like `{Hey|Hi} {{first_name}}! Want the link?`; link is sent only after they tap/reply) and add **rotating public comment replies** so every Reel response looks human.
+   - Test any flow safely before going live using the built-in **Simulator (`/simulator`)**.
+
+2. **Configure Anti-Ban Guardrails (`/settings`):**
+   - Set **hourly and daily DM velocity caps**, **humanized jitter delays**, and per-contact cooldowns.
+   - AppChat automatically enforces the hard **`STOP` opt-out guard** and **auto-pauses automation** on any thread where a human or AI agent takes over 1:1.
+
+3. **Manage Live 1:1 Conversations (`/inbox`):**
+   - View all Instagram and TikTok threads with Meta's 24-hour messaging window countdown, contact tags, custom fields, and attributed revenue.
+   - Reply manually, use **BYOK AI Smart Replies / Drafts**, or pause automation per contact.
+
+4. **Control Everything via AI Agents (16 MCP Tools):**
+   Once connected to Claude Code, Cursor, or Claude Desktop, you can manage campaigns and 1:1 DMs in natural language (e.g. *"Show me unanswered DMs with buying intent, draft warm replies, and report revenue by top Reel"*):
 
 | Category | Tools |
 | --- | --- |
@@ -108,39 +166,16 @@ Uses the bundled zero-dependency Node bridge at `bin/appchat-mcp.mjs`:
 | **Anti-Ban Safety & Human/Agent Takeover** | `get_safety_status`, `set_safety_policy`, `pause_contact_automation` |
 | **Campaigns, Attribution & Simulation** | `list_flows`, `create_campaign`, `get_revenue`, `top_posts`, `export_contacts`, `simulate_inbound` |
 
-### Real-Time Outbound Agent Webhooks
-
-Set `AGENT_WEBHOOK_URL` in `.env.local` (or configure it in `/settings`) to receive real-time HTTP `POST` events whenever a new 1:1 DM or comment arrives.
-
 ---
 
-## Webhook & Platform Setup
+## Scripts
 
-Copy `.env.example` to `.env.local` (or configure credentials directly in `/settings`).
-
-### Instagram (Meta Graph API)
-1. Expose your local server over HTTPS (e.g. `cloudflared tunnel --url http://localhost:3000`) or deploy to Railway, Fly.io, or a VPS.
-2. In [Meta for Developers](https://developers.facebook.com/apps/), create an app with the **Manage messaging & content on Instagram** use case.
-3. Under **Instagram API setup**:
-   - **Callback URL:** `https://<your-domain>/api/webhooks/instagram`
-   - **Verify Token:** `flowchat-verify-token` (or your custom `INSTAGRAM_VERIFY_TOKEN`)
-   - Subscribe to `messages` and `comments`
-   - Generate an access token for your Instagram Professional account (supports both **Instagram Login `IGAA...`** and **Meta Unified Login `EA...`** tokens)
-4. Add your credentials in `/settings` (or `.env.local`) and click **Test Connection**.
-
-### TikTok (Business Messaging API)
-TikTok restricts Comment-to-DM and Business Messaging APIs to approved **TikTok Business Developer** apps connected to a **TikTok Business Account**.
-1. Set your TikTok webhook URL to `https://<your-domain>/api/webhooks/tiktok`.
-2. Add `TIKTOK_ACCESS_TOKEN`, `TIKTOK_BUSINESS_ID`, and `TIKTOK_CLIENT_SECRET` in `/settings` or `.env.local`.
-
-### Mobile Revenue Webhooks (Adapty / RevenueCat / Superwall)
-Point your subscription webhook destination to:
-
-```text
-POST https://<your-domain>/api/webhooks/mobile
+```bash
+npm run dev     # Start local development server
+npm run build   # Production build + strict TypeScript check
+npm run lint    # ESLint audit
+npm test        # Unit tests (flow engine, anti-ban safety, attribution & intelligence)
 ```
-
-AppChat automatically parses Adapty, RevenueCat, Superwall, and custom JSON payloads and attributes installs, trials, and purchases back to the originating contact, flow, and post.
 
 ---
 
@@ -149,8 +184,16 @@ AppChat automatically parses Adapty, RevenueCat, Superwall, and custom JSON payl
 Contributions, bug reports, and new flow node or webhook adapters are welcome!
 
 1. Fork the repository and create a feature branch (`git checkout -b feat/my-feature`).
-2. Run `npm run lint`, `npm test`, and `npm run build` to verify your changes pass cleanly.
-3. Open a Pull Request describing the motivation and test coverage.
+2. Run `npm run lint`, `npm test`, and `npm run build` to verify everything passes cleanly.
+3. Open a Pull Request describing your changes and test coverage.
+
+---
+
+## Disclaimers
+
+- **Independent Project:** AppChat is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by** Meta Platforms, Instagram, TikTok, ManyChat, Adapty, RevenueCat, or Superwall. All product names, trademarks, and registered trademarks are the property of their respective owners.
+- **Platform Compliance:** You are solely responsible for ensuring your use of AppChat complies with the [Meta Platform Terms](https://developers.facebook.com/terms/), Instagram and TikTok messaging & automation policies, anti-spam laws, and applicable data privacy regulations (such as GDPR and CCPA). Rate limits, Spintax, and warm-opener patterns reduce spam signals but cannot guarantee against platform restrictions if misused.
+- **No Warranty:** This software is provided **"as is"**, without warranty of any kind, express or implied. See the [MIT License](./LICENSE) for full terms.
 
 ---
 

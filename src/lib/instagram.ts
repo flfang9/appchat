@@ -34,7 +34,7 @@ export function getInstagramConfig(): InstagramConfig {
     verifyToken:
       map.get("ig_verify_token") ||
       process.env.INSTAGRAM_VERIFY_TOKEN ||
-      "flowchat-verify-token",
+      "appchat-verify-token",
     username: map.get("ig_username") || "",
   };
 }

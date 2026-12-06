@@ -42,7 +42,7 @@ export default function SettingsPage() {
   const [accessToken, setAccessToken] = useState("");
   const [accountId, setAccountId] = useState("");
   const [appSecret, setAppSecret] = useState("");
-  const [verifyToken, setVerifyToken] = useState("flowchat-verify-token");
+  const [verifyToken, setVerifyToken] = useState("appchat-verify-token");
   const [origin, setOrigin] = useState("https://your-domain.com");
 
   const [saving, setSaving] = useState(false);
@@ -94,7 +94,7 @@ export default function SettingsPage() {
     const agentJson = await agentRes.json();
     setData(json);
     setAccountId(json.accountId || "");
-    setVerifyToken(json.verifyToken || "flowchat-verify-token");
+    setVerifyToken(json.verifyToken || "appchat-verify-token");
     setTtData(ttJson);
     setTtBusinessId(ttJson.businessId || "");
     setAccounts(accJson.accounts || []);
@@ -115,7 +115,7 @@ export default function SettingsPage() {
       if (cancelled) return;
       setData(json);
       setAccountId(json.accountId || "");
-      setVerifyToken(json.verifyToken || "flowchat-verify-token");
+      setVerifyToken(json.verifyToken || "appchat-verify-token");
       setTtData(ttJson);
       setTtBusinessId(ttJson.businessId || "");
       setAccounts(accJson.accounts || []);
