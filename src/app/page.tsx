@@ -9,6 +9,8 @@ import {
   Smartphone,
   MessageCircle,
   Check,
+  Copy,
+  Terminal,
 } from "lucide-react";
 import { InstagramIcon } from "@/components/InstagramIcon";
 import { TikTokIcon } from "@/components/TikTokIcon";
@@ -53,6 +55,8 @@ export default function DashboardPage() {
     username: string;
   }>({ connected: false, username: "" });
   const [creatingId, setCreatingId] = useState<string | null>(null);
+  const [origin, setOrigin] = useState("http://localhost:3000");
+  const [copiedMcp, setCopiedMcp] = useState<"url" | "config" | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -66,6 +70,9 @@ export default function DashboardPage() {
         connected: Boolean(ig?.connected),
         username: ig?.username || "",
       });
+      if (typeof window !== "undefined") {
+        setOrigin(window.location.origin);
+      }
     });
   }, []);
 
@@ -190,6 +197,77 @@ export default function DashboardPage() {
                 {stats?.totalTriggers ?? 0} runs
               </span>
             </div>
+          </div>
+        </div>
+
+        {/* 1:1 Agent Intelligence MCP Quick-Connect Strip */}
+        <div className="rounded-xl bg-[#FAFAFA] border border-zinc-200/80 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-white border border-zinc-200/80 flex items-center justify-center text-zinc-800 shrink-0">
+              <Terminal className="w-3.5 h-3.5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-950">
+                <span>1:1 Agent Intelligence · MCP Server</span>
+                <span className="px-1.5 py-0.5 rounded bg-white border border-zinc-200/80 font-mono text-[10px] text-zinc-600">
+                  12 tools
+                </span>
+              </div>
+              <div className="text-[11px] text-zinc-500 truncate">
+                Connect Claude Code, Cursor, or any AI agent to read threads, detect signals, tag memory &amp; reply to DMs.
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(`${origin}/api/mcp`);
+                setCopiedMcp("url");
+                setTimeout(() => setCopiedMcp(null), 1800);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 hover:border-zinc-300 text-[11px] font-mono text-zinc-700 transition-colors"
+            >
+              {copiedMcp === "url" ? (
+                <Check className="w-3 h-3 text-emerald-600" />
+              ) : (
+                <Copy className="w-3 h-3 text-zinc-400" />
+              )}
+              /api/mcp
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const cfg = JSON.stringify(
+                  { mcpServers: { appchat: { url: `${origin}/api/mcp` } } },
+                  null,
+                  2
+                );
+                navigator.clipboard.writeText(cfg);
+                setCopiedMcp("config");
+                setTimeout(() => setCopiedMcp(null), 1800);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 hover:border-zinc-300 text-[11px] font-medium text-zinc-800 transition-colors"
+            >
+              {copiedMcp === "config" ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-600" />
+                  Copied Config
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3 text-zinc-400" />
+                  Copy MCP JSON
+                </>
+              )}
+            </button>
+            <Link
+              href="/settings"
+              className="text-[11px] font-medium text-zinc-500 hover:text-zinc-950 px-1.5 transition-colors"
+            >
+              Setup →
+            </Link>
           </div>
         </div>
 
