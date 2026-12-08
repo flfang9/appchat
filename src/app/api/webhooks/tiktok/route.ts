@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { webhookEvents } from "@/db/schema";
+import { resolvePublicBaseUrl } from "@/lib/attribution";
 import { runSimulation } from "@/lib/engine";
 import {
   getTikTokConfig,
@@ -54,6 +55,10 @@ export async function POST(request: Request) {
 
   const eventName = body.event || "";
   const now = new Date().toISOString();
+  const publicBaseUrl = resolvePublicBaseUrl(
+    request,
+    process.env.APP_PUBLIC_URL
+  );
 
   // 1. TikTok Video Comment Event
   if (eventName === "comment.create" || eventName === "video.comment") {
@@ -76,6 +81,8 @@ export async function POST(request: Request) {
       contactId: contact.id,
       eventType: "tt_comment",
       text,
+      postId: videoId || undefined,
+      publicBaseUrl,
     });
 
     const botMessages = sim.messages.filter((m) => m.sender === "bot");
@@ -148,6 +155,7 @@ export async function POST(request: Request) {
       contactId: contact.id,
       eventType: "tt_dm",
       text,
+      publicBaseUrl,
     });
 
     const botMessages = sim.messages.filter((m) => m.sender === "bot");

@@ -112,8 +112,13 @@ export function computeFlowLearningMetrics(input: {
     const purchaseEvents = input.events.filter(
       (e) => e.flowId === flow.id && e.eventType === "purchase"
     );
+    const revenueEvents = input.events.filter(
+      (e) =>
+        e.flowId === flow.id &&
+        (e.eventType === "purchase" || e.eventType === "refund")
+    );
     const conversions = purchaseEvents.length;
-    const revenueCents = purchaseEvents.reduce(
+    const revenueCents = revenueEvents.reduce(
       (sum, e) => sum + (e.revenueCents || 0),
       0
     );

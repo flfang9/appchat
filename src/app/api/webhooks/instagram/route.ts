@@ -11,6 +11,7 @@ import {
   upsertInstagramContact,
   verifyMetaSignature,
 } from "@/lib/instagram";
+import { resolvePublicBaseUrl } from "@/lib/attribution";
 import { computeHumanJitterMs } from "@/lib/safety";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -84,10 +85,10 @@ export async function POST(request: Request) {
   }
 
   const now = new Date().toISOString();
-  const reqOrigin = new URL(request.url).origin;
-  const publicBaseUrl = reqOrigin.startsWith("http://localhost")
-    ? undefined
-    : reqOrigin;
+  const publicBaseUrl = resolvePublicBaseUrl(
+    request,
+    process.env.APP_PUBLIC_URL
+  );
   const results: Array<{ type: string; status: string; detail?: string }> = [];
 
   for (const entry of body.entry || []) {
@@ -123,6 +124,7 @@ export async function POST(request: Request) {
           eventType,
           text,
           buttonId,
+          publicBaseUrl,
         });
 
         const botMessages = sim.messages.filter((m) => m.sender === "bot");

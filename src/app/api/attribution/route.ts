@@ -8,6 +8,10 @@ import {
   flows,
   smartLinks,
 } from "@/db/schema";
+import {
+  getConfiguredMobileWebhookSecret,
+  recordMobileAttributionEvent,
+} from "@/lib/attribution-server";
 
 export async function GET() {
   const allFlows = db.select().from(flows).all();
@@ -33,10 +37,12 @@ export async function GET() {
     (e) => e.eventType === "trial_started"
   ).length;
   const purchases = allEvents.filter((e) => e.eventType === "purchase").length;
+  const refunds = allEvents.filter((e) => e.eventType === "refund").length;
   const totalRevenueCents = allEvents.reduce(
     (s, e) => s + (e.revenueCents || 0),
     0
   );
+  const webhookAuthEnabled = Boolean(getConfiguredMobileWebhookSecret());
   const iosCount = allEvents.filter((e) => e.platform === "ios").length;
   const iosShare =
     allEvents.length > 0 ? Math.round((iosCount / allEvents.length) * 100) : 80;
@@ -130,8 +136,10 @@ export async function GET() {
       installs,
       trials,
       purchases,
+      refunds,
       totalRevenueCents,
       iosShare,
+      webhookAuthEnabled,
       revenuePerDmCents:
         totalTriggers > 0 ? Math.round(totalRevenueCents / totalTriggers) : 0,
       trialToPaidRate:
@@ -161,6 +169,13 @@ export async function POST(request: Request) {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  if (body.action === "simulate_webhook") {
+    const result = recordMobileAttributionEvent(body);
+    return NextResponse.json(result, {
+      status: result.ignored || result.duplicate ? 200 : 201,
+    });
   }
 
   const iosUrl = String(body.iosUrl || "").trim();

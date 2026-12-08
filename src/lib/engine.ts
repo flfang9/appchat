@@ -598,7 +598,7 @@ export function runSimulation(input: SimulateInput): SimulationResult {
     } else if (node.type === "ai_reply") {
       const data = node.data as AiReplyNodeData;
       const renderedText = buildSmartAiReply(data, contact, input.text);
-      const buttons: MessageButton[] =
+      const rawButtons: MessageButton[] =
         data.ctaLabel && data.ctaUrl
           ? [
               {
@@ -609,6 +609,12 @@ export function runSimulation(input: SimulateInput): SimulationResult {
               },
             ]
           : [];
+      const buttons = wrapTrackedButtons(rawButtons, {
+        flowId: targetFlow.id,
+        postId: input.postId,
+        contactId: contact.id,
+        publicBaseUrl: input.publicBaseUrl,
+      });
       const botMsgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
       const msgTs = new Date(Date.now() + steps * 50).toISOString();
       const botMsg: MessageRecord = {

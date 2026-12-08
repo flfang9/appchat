@@ -6,7 +6,10 @@ import { attributionEvents, smartLinks } from "@/db/schema";
 import {
   buildDeferredRedirectUrl,
   detectMobilePlatform,
+  extractClientIp,
+  extractOsMajorVersion,
 } from "@/lib/attribution";
+import { recordClickFingerprint } from "@/lib/attribution-server";
 
 export async function GET(
   request: Request,
@@ -25,6 +28,8 @@ export async function GET(
 
   const ua = request.headers.get("user-agent") || "";
   const platform = detectMobilePlatform(ua);
+  const osMajor = extractOsMajorVersion(ua);
+  const ip = extractClientIp(request.headers);
   const now = new Date().toISOString();
 
   db.update(smartLinks)
@@ -35,6 +40,7 @@ export async function GET(
   db.insert(attributionEvents)
     .values({
       id: `attr-${crypto.randomUUID().slice(0, 8)}`,
+      externalEventId: null,
       clickCode: link.code,
       flowId: link.flowId,
       postId: link.postId,
@@ -48,6 +54,18 @@ export async function GET(
       createdAt: now,
     })
     .run();
+
+  if (ip) {
+    recordClickFingerprint({
+      clickCode: link.code,
+      flowId: link.flowId,
+      postId: link.postId,
+      contactId: link.contactId,
+      ip,
+      platform,
+      osMajor,
+    });
+  }
 
   const destination = buildDeferredRedirectUrl({
     platform,

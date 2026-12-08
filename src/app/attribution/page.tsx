@@ -23,8 +23,10 @@ interface AttributionPayload {
     installs: number;
     trials: number;
     purchases: number;
+    refunds?: number;
     totalRevenueCents: number;
     iosShare: number;
+    webhookAuthEnabled?: boolean;
     revenuePerDmCents: number;
     trialToPaidRate: number;
   };
@@ -88,7 +90,10 @@ export default function AttributionPage() {
   const [simFlowId, setSimFlowId] = useState("");
   const [simProvider, setSimProvider] = useState<
     "revenuecat" | "adapty" | "superwall"
-  >("revenuecat");
+  >("adapty");
+  const [sdkTab, setSdkTab] = useState<"adapty" | "revenuecat" | "superwall">(
+    "adapty"
+  );
   const [simRunning, setSimRunning] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -163,10 +168,11 @@ export default function AttributionPage() {
     if (simRunning) return;
     setSimRunning(true);
     try {
-      await fetch("/api/webhooks/mobile", {
+      await fetch("/api/attribution", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          action: "simulate_webhook",
           provider: simProvider,
           eventType,
           platform: "ios",
@@ -196,6 +202,7 @@ export default function AttributionPage() {
   const maxFunnel = Math.max(funnelSteps[0]?.value ?? 1, 1);
 
   const mobileWebhookUrl = `${origin}/api/webhooks/mobile`;
+  const matchApiUrl = `${origin}/api/attribution/match`;
   const mcpUrl = `${origin}/api/mcp`;
   const mcpConfig = JSON.stringify(
     {
@@ -208,14 +215,66 @@ export default function AttributionPage() {
     null,
     2
   );
-  const swiftSnippet = `// Forward AppChat click params to RevenueCat
-if let click = url.queryItem("fc_click") {
+  const swiftSnippets: Record<"adapty" | "revenuecat" | "superwall", string> = {
+    adapty: `// Call once on first launch (Adapty + AppChat direct-link match)
+guard !UserDefaults.standard.bool(forKey: "appchat_matched") else { return }
+var req = URLRequest(url: URL(string: "${matchApiUrl}")!)
+req.httpMethod = "POST"
+req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+req.httpBody = try? JSONSerialization.data(withJSONObject: [
+  "platform": "ios", "osVersion": UIDevice.current.systemVersion
+])
+if let (data, _) = try? await URLSession.shared.data(for: req),
+   let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+   res["matched"] as? Bool == true {
+  UserDefaults.standard.set(true, forKey: "appchat_matched")
+  var builder = AdaptyProfileParameters.Builder()
+  if let c = res["clickCode"] as? String { try? builder.with(customAttribute: c, forKey: "fc_click") }
+  if let f = res["flowId"] as? String { try? builder.with(customAttribute: f, forKey: "fc_flow") }
+  if let p = res["postId"] as? String { try? builder.with(customAttribute: p, forKey: "fc_post") }
+  if let u = res["contactId"] as? String { try? builder.with(customAttribute: u, forKey: "fc_contact") }
+  try? await Adapty.updateProfile(params: builder.build())
+}`,
+    revenuecat: `// Call once on first launch (RevenueCat + AppChat direct-link match)
+guard !UserDefaults.standard.bool(forKey: "appchat_matched") else { return }
+var req = URLRequest(url: URL(string: "${matchApiUrl}")!)
+req.httpMethod = "POST"
+req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+req.httpBody = try? JSONSerialization.data(withJSONObject: [
+  "platform": "ios", "osVersion": UIDevice.current.systemVersion
+])
+if let (data, _) = try? await URLSession.shared.data(for: req),
+   let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+   res["matched"] as? Bool == true {
+  UserDefaults.standard.set(true, forKey: "appchat_matched")
   Purchases.shared.attribution.setAttributes([
-    "$appchat_click": click,
-    "$appchat_flow": url.queryItem("fc_flow") ?? "",
-    "$appchat_post": url.queryItem("fc_post") ?? ""
+    "$appchat_click": res["clickCode"] as? String ?? "",
+    "$appchat_flow": res["flowId"] as? String ?? "",
+    "$appchat_post": res["postId"] as? String ?? "",
+    "$appchat_contact": res["contactId"] as? String ?? ""
   ])
-}`;
+}`,
+    superwall: `// Call once on first launch (Superwall + AppChat direct-link match)
+guard !UserDefaults.standard.bool(forKey: "appchat_matched") else { return }
+var req = URLRequest(url: URL(string: "${matchApiUrl}")!)
+req.httpMethod = "POST"
+req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+req.httpBody = try? JSONSerialization.data(withJSONObject: [
+  "platform": "ios", "osVersion": UIDevice.current.systemVersion
+])
+if let (data, _) = try? await URLSession.shared.data(for: req),
+   let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+   res["matched"] as? Bool == true {
+  UserDefaults.standard.set(true, forKey: "appchat_matched")
+  Superwall.shared.setUserAttributes([
+    "fc_click": res["clickCode"] as? String ?? "",
+    "fc_flow": res["flowId"] as? String ?? "",
+    "fc_post": res["postId"] as? String ?? "",
+    "fc_contact": res["contactId"] as? String ?? ""
+  ])
+}`,
+  };
+  const activeSwiftSnippet = swiftSnippets[sdkTab];
 
   return (
     <AppShell>
@@ -236,6 +295,22 @@ if let click = url.queryItem("fc_click") {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium ${
+                s?.webhookAuthEnabled
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                  : "bg-zinc-50 border-zinc-200 text-zinc-500"
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  s?.webhookAuthEnabled ? "bg-emerald-500" : "bg-zinc-400"
+                }`}
+              />
+              {s?.webhookAuthEnabled
+                ? "Webhook Auth Active"
+                : "Open Mode (set MOBILE_WEBHOOK_SECRET)"}
+            </span>
             <button
               type="button"
               onClick={() => copy("wh", mobileWebhookUrl)}
@@ -618,21 +693,41 @@ if let click = url.queryItem("fc_click") {
             </div>
 
             <div className="rounded-xl bg-white border border-zinc-200/80 p-5 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-950">
                   <Terminal className="w-3.5 h-3.5 text-zinc-500" />
-                  5-Line iOS / RevenueCat Hook
+                  iOS Direct-Link Attribution Hook
                 </span>
                 <button
                   type="button"
-                  onClick={() => copy("swift", swiftSnippet)}
+                  onClick={() => copy("swift", activeSwiftSnippet)}
                   className="text-[11px] font-medium text-zinc-500 hover:text-zinc-950"
                 >
                   {copiedKey === "swift" ? "Copied" : "Copy"}
                 </button>
               </div>
+              <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 text-[11px] font-medium">
+                {(["adapty", "revenuecat", "superwall"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setSdkTab(tab)}
+                    className={`px-2.5 py-1 rounded-md transition-colors ${
+                      sdkTab === tab
+                        ? "bg-white text-zinc-950 shadow-xs"
+                        : "text-zinc-500 hover:text-zinc-800"
+                    }`}
+                  >
+                    {tab === "adapty"
+                      ? "Adapty"
+                      : tab === "revenuecat"
+                        ? "RevenueCat"
+                        : "Superwall"}
+                  </button>
+                ))}
+              </div>
               <pre className="rounded-lg bg-[#FAFAFA] border border-zinc-200 text-zinc-800 p-3 text-[11px] font-mono overflow-x-auto leading-relaxed">
-                {swiftSnippet}
+                {activeSwiftSnippet}
               </pre>
             </div>
 
@@ -661,6 +756,10 @@ if let click = url.queryItem("fc_click") {
                     {ev.revenueCents > 0 ? (
                       <span className="font-semibold text-emerald-600 tabular-nums shrink-0">
                         +{formatCurrency(ev.revenueCents)}
+                      </span>
+                    ) : ev.revenueCents < 0 ? (
+                      <span className="font-semibold text-rose-600 tabular-nums shrink-0">
+                        {formatCurrency(ev.revenueCents)}
                       </span>
                     ) : (
                       <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 shrink-0">

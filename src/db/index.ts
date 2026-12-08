@@ -2,14 +2,14 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
-import * as schema from "./schema";
+import * as schema from "./schema.ts";
 
-const dataDir = path.join(process.cwd(), "data");
+const customDbPath = (process.env.APPCHAT_DB_PATH || "").trim();
+const dbPath = customDbPath || path.join(process.cwd(), "data", "manychat.db");
+const dataDir = path.dirname(dbPath);
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
-
-const dbPath = path.join(dataDir, "manychat.db");
 
 const globalForDb = globalThis as unknown as {
   __sqlite?: Database.Database;
@@ -120,6 +120,7 @@ function initializeDatabase() {
 
     CREATE TABLE IF NOT EXISTS attribution_events (
       id TEXT PRIMARY KEY,
+      external_event_id TEXT,
       click_code TEXT,
       flow_id TEXT,
       post_id TEXT,
@@ -131,6 +132,21 @@ function initializeDatabase() {
       currency TEXT NOT NULL DEFAULT 'USD',
       product_id TEXT,
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS click_fingerprints (
+      id TEXT PRIMARY KEY,
+      click_code TEXT NOT NULL,
+      flow_id TEXT,
+      post_id TEXT,
+      contact_id TEXT,
+      ip_hash TEXT NOT NULL,
+      platform TEXT NOT NULL DEFAULT 'ios',
+      os_major TEXT,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      claimed_at TEXT,
+      claimed_profile_id TEXT
     );
 
     CREATE TABLE IF NOT EXISTS playbook_memories (
@@ -164,6 +180,19 @@ function initializeDatabase() {
   ensureColumn("contacts", "external_id", "TEXT");
   ensureColumn("smart_links", "post_id", "TEXT");
   ensureColumn("attribution_events", "post_id", "TEXT");
+  ensureColumn("attribution_events", "external_event_id", "TEXT");
+
+  try {
+    sqlite.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_attr_provider_ext_id
+        ON attribution_events(provider, external_event_id)
+        WHERE external_event_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_click_fp_lookup
+        ON click_fingerprints(ip_hash, platform, claimed_at, expires_at);
+    `);
+  } catch {
+    // Ignore concurrent index creation races across Next.js build workers
+  }
 
   // Backfill ig_accounts from legacy single-account settings if present
   const existingAccCount = sqlite

@@ -93,17 +93,33 @@ export const smartLinks = sqliteTable("smart_links", {
 
 export const attributionEvents = sqliteTable("attribution_events", {
   id: text("id").primaryKey(),
+  externalEventId: text("external_event_id"),
   clickCode: text("click_code"),
   flowId: text("flow_id"),
   postId: text("post_id"),
   contactId: text("contact_id"),
   provider: text("provider").notNull().default("appchat"),
-  eventType: text("event_type").notNull(), // click | install | trial_started | purchase
+  eventType: text("event_type").notNull(), // click | install | trial_started | purchase | refund
   platform: text("platform").notNull().default("ios"), // ios | android | web
   revenueCents: integer("revenue_cents").notNull().default(0),
   currency: text("currency").notNull().default("USD"),
   productId: text("product_id"),
   createdAt: text("created_at").notNull(),
+});
+
+export const clickFingerprints = sqliteTable("click_fingerprints", {
+  id: text("id").primaryKey(),
+  clickCode: text("click_code").notNull(),
+  flowId: text("flow_id"),
+  postId: text("post_id"),
+  contactId: text("contact_id"),
+  ipHash: text("ip_hash").notNull(),
+  platform: text("platform").notNull().default("ios"),
+  osMajor: text("os_major"),
+  createdAt: text("created_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+  claimedAt: text("claimed_at"),
+  claimedProfileId: text("claimed_profile_id"),
 });
 
 export const playbookMemories = sqliteTable("playbook_memories", {
