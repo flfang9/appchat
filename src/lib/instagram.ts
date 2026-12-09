@@ -510,3 +510,109 @@ export async function replyToInstagramComment(params: {
     };
   }
 }
+
+export interface InstagramMediaItem {
+  id: string;
+  caption?: string;
+  permalink?: string;
+  media_type?: string;
+  timestamp?: string;
+}
+
+export function extractInstagramShortcode(permalinkOrUrl: string): string | null {
+  const m = permalinkOrUrl
+    .trim()
+    .match(/instagram\.com\/(?:p|reel|reels|tv)\/([a-zA-Z0-9_-]+)/i);
+  return m?.[1] ?? null;
+}
+
+export async function listInstagramRecentMedia(params?: {
+  accountId?: string;
+  accessToken?: string;
+  limit?: number;
+}): Promise<{ ok: boolean; media: InstagramMediaItem[]; error?: string }> {
+  const resolved = params?.accessToken
+    ? { accessToken: params.accessToken, accountId: params.accountId || "me" }
+    : resolveInstagramCredentials(params?.accountId);
+  if (!resolved.accessToken) {
+    return {
+      ok: false,
+      media: [],
+      error: "Instagram access token not configured",
+    };
+  }
+
+  const limit = Math.min(50, Math.max(1, params?.limit ?? 25));
+  const graphBase = getGraphBase(resolved.accessToken);
+  const targetNode =
+    resolved.accessToken.startsWith("IG") ||
+    !resolved.accountId ||
+    resolved.accountId === "me"
+      ? "me"
+      : resolved.accountId;
+
+  try {
+    const url = `${graphBase}/${encodeURIComponent(
+      targetNode
+    )}/media?fields=id,caption,permalink,media_type,timestamp&limit=${limit}&access_token=${encodeURIComponent(
+      resolved.accessToken
+    )}`;
+    const res = await fetch(url);
+    const json = (await res.json()) as {
+      data?: InstagramMediaItem[];
+      error?: { message?: string };
+    };
+    if (!res.ok || json.error) {
+      return {
+        ok: false,
+        media: [],
+        error: json.error?.message || `Meta API returned ${res.status}`,
+      };
+    }
+    return { ok: true, media: Array.isArray(json.data) ? json.data : [] };
+  } catch (err) {
+    return {
+      ok: false,
+      media: [],
+      error: err instanceof Error ? err.message : "Failed to fetch IG media",
+    };
+  }
+}
+
+export async function resolveInstagramMediaIdFromUrl(
+  postUrl: string,
+  accountId?: string
+): Promise<{
+  ok: boolean;
+  mediaId?: string;
+  permalink?: string;
+  caption?: string;
+  error?: string;
+}> {
+  const shortcode = extractInstagramShortcode(postUrl);
+  if (!shortcode) {
+    return {
+      ok: false,
+      error: `Could not extract Instagram shortcode from URL: ${postUrl}`,
+    };
+  }
+  const listed = await listInstagramRecentMedia({ accountId, limit: 50 });
+  if (!listed.ok) {
+    return { ok: false, error: listed.error };
+  }
+  const match = listed.media.find(
+    (m) => m.permalink && extractInstagramShortcode(m.permalink) === shortcode
+  );
+  if (!match) {
+    return {
+      ok: false,
+      error: `No recent IG post found matching shortcode "${shortcode}" (checked ${listed.media.length} recent posts).`,
+    };
+  }
+  return {
+    ok: true,
+    mediaId: match.id,
+    permalink: match.permalink,
+    caption: match.caption,
+  };
+}

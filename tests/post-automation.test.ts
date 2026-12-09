@@ -119,3 +119,34 @@ test("buildPostAutomationGraph builds 2-step warm opener for app_download and mu
   assert.ok(aiData.systemPrompt.includes("90-day executive strength coaching"));
   assert.ok(aiData.systemPrompt.includes("How busy founders drop 15 lbs"));
 });
+
+test("buildPostAutomationGraph supports multi-keyword, custom copy, and word-boundary truncation", () => {
+  const flow = buildPostAutomationGraph({
+    topic: "Best marketing playbook advice from founders building mobile apps",
+    keywords: ["MARKET", "MARKETING"],
+    excludeKeywords: ["spam", "scam"],
+    publicReplies: ["Sent the marketing playbook to your DMs!", "Check your inbox!"],
+    openerText: "Hey {{first_name}} — want the marketing carousel notes?",
+    deliverText: "Here are the full notes, {{first_name}}!",
+    buttonLabel: "Open Playbook",
+    url: "https://example.com/playbook",
+    goal: "lead_magnet",
+  });
+
+  const trig = flow.nodes[0].data as TriggerNodeData;
+  assert.deepEqual(trig.keywords, ["MARKET", "MARKETING"]);
+  assert.deepEqual(trig.excludeKeywords, ["spam", "scam"]);
+  assert.deepEqual(trig.publicReplies, [
+    "Sent the marketing playbook to your DMs!",
+    "Check your inbox!",
+  ]);
+  // Word-boundary truncation must never slice mid-word like "found…"
+  assert.ok(!flow.name.includes("found…"), `Unexpected mid-word truncation: ${flow.name}`);
+
+  const opener = flow.nodes[1].data as MessageNodeData;
+  const deliver = flow.nodes[2].data as MessageNodeData;
+  assert.equal(opener.text, "Hey {{first_name}} — want the marketing carousel notes?");
+  assert.equal(deliver.text, "Here are the full notes, {{first_name}}!");
+  assert.equal(deliver.buttons[0]?.label, "Open Playbook");
+  assert.equal(deliver.buttons[0]?.url, "https://example.com/playbook");
+});

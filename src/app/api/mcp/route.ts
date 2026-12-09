@@ -19,7 +19,12 @@ import {
   getInboxIntelligenceReport,
 } from "@/lib/intelligence";
 import { resolvePublicBaseUrl } from "@/lib/attribution";
-import { resolveInstagramCredentials, sendInstagramDM } from "@/lib/instagram";
+import {
+  listInstagramRecentMedia,
+  resolveInstagramCredentials,
+  resolveInstagramMediaIdFromUrl,
+  sendInstagramDM,
+} from "@/lib/instagram";
 import { getTikTokConfig, sendTikTokDM } from "@/lib/tiktok";
 import { runSimulation } from "@/lib/engine";
 import {
@@ -329,6 +334,47 @@ const MCP_TOOLS = [
           description:
             'Optional trigger keyword; auto-extracted from caption/transcript CTA (e.g. comment "START") if omitted',
         },
+        keywords: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            'Optional list of trigger keywords (e.g. ["MARKET", "MARKETING"]). Combined with `keyword` if both provided.',
+        },
+        excludeKeywords: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional keywords to exclude from matching (e.g. spam/negative terms)",
+        },
+        publicReplies: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional custom rotating public comment replies",
+        },
+        openerText: {
+          type: "string",
+          description: "Optional custom text for the 2-step linkless warm opener DM",
+        },
+        deliverText: {
+          type: "string",
+          description: "Optional custom text for the link/resource delivery DM",
+        },
+        buttonLabel: {
+          type: "string",
+          description: "Optional custom CTA button label (max 20 chars on Instagram)",
+        },
+        trackLink: {
+          type: "boolean",
+          description:
+            "Wrap CTA URL in a tracked /l/fc_xxx smart link. Defaults to true when a public APP_PUBLIC_URL/origin is available, and automatically falls back to the raw destination URL on localhost so IG commenters never get dead localhost links.",
+        },
+        accountId: {
+          type: "string",
+          description: "Optional Instagram Business Account ID to scope this flow to",
+        },
+        projectId: {
+          type: "string",
+          description: "Optional Project/Campaign ID to assign this flow to",
+        },
         appName: { type: "string", description: "Optional app or product name" },
         channel: {
           type: "string",
@@ -369,22 +415,71 @@ const MCP_TOOLS = [
   {
     name: "bind_post_to_flow",
     description:
-      'Bind a real published Instagram/TikTok postId (and optional postUrl) to a pre-built "upcoming" automation flow, update its tracked smart link, and activate it in one step.',
+      'Bind a published Instagram/TikTok post to an automation flow and activate it. Accepts either numeric `postId` OR an Instagram permalink `postUrl` (e.g. https://www.instagram.com/p/SHORTCODE/), auto-resolving the numeric media_id via Graph API.',
     inputSchema: {
       type: "object",
       properties: {
         flowId: { type: "string", description: "Target flow ID" },
         postId: {
           type: "string",
-          description: "Published Instagram media_id or TikTok video_id",
+          description: "Published Instagram media_id or TikTok video_id (optional if postUrl is provided)",
         },
-        postUrl: { type: "string", description: "Optional public URL of the published post" },
+        postUrl: {
+          type: "string",
+          description: "Public Instagram permalink (/p/... or /reel/...) — auto-resolved to numeric media_id if postId is omitted",
+        },
+        accountId: {
+          type: "string",
+          description: "Optional IG Account ID to query /media when resolving postUrl",
+        },
         activate: {
           type: "boolean",
           description: "Set flow status to active (default true)",
         },
       },
-      required: ["flowId", "postId"],
+      required: ["flowId"],
+    },
+  },
+  {
+    name: "list_recent_posts",
+    description:
+      "List recent Instagram posts and Reels from the connected account (returns numeric media_id, permalink, caption, media_type, timestamp) so you can bind flows without manually hunting for media IDs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Optional connected Instagram Business Account ID",
+        },
+        limit: {
+          type: "number",
+          description: "Max posts to return (default 20, max 50)",
+        },
+      },
+    },
+  },
+  {
+    name: "update_flow",
+    description:
+      "Update an existing flow's name, status, accountId, projectId, trigger keywords/excludeKeywords/postId, rotating publicReplies, openerText, deliverText, buttonLabel, or buttonUrl without raw JSON PATCHes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        flowId: { type: "string", description: "Target flow ID" },
+        name: { type: "string" },
+        status: { type: "string", enum: ["active", "draft"] },
+        accountId: { type: "string" },
+        projectId: { type: "string" },
+        postId: { type: "string" },
+        keywords: { type: "array", items: { type: "string" } },
+        excludeKeywords: { type: "array", items: { type: "string" } },
+        publicReplies: { type: "array", items: { type: "string" } },
+        openerText: { type: "string" },
+        deliverText: { type: "string" },
+        buttonLabel: { type: "string" },
+        buttonUrl: { type: "string" },
+      },
+      required: ["flowId"],
     },
   },
   {
@@ -553,6 +648,16 @@ const MCP_TOOLS = [
     },
   },
 ];
+
+function isLocalOrigin(url: string): boolean {
+  const lower = (url || "").toLowerCase();
+  return (
+    lower.includes("localhost") ||
+    lower.includes("127.0.0.1") ||
+    lower.includes("[::1]") ||
+    lower.includes("0.0.0.0")
+  );
+}
 
 function findContactRow(args: Record<string, unknown>) {
   if (args.contactId) {
@@ -1058,26 +1163,29 @@ async function handleToolCall(
 
     const flowId = `flow-${crypto.randomUUID().slice(0, 8)}`;
     const linkCode = `fc_${crypto.randomUUID().slice(0, 6)}`;
-    const trackedUrl = `${origin}/l/${linkCode}`;
+    const canTrack = args.trackLink !== false && !isLocalOrigin(origin);
+    const trackedUrl = canTrack ? `${origin}/l/${linkCode}` : iosUrl || fallbackUrl;
     const flowName =
       (args.name ? String(args.name) : "") ||
       `${channel === "tiktok" ? "TikTok" : "IG"} "${kw}" → App Funnel`;
 
-    db.insert(smartLinks)
-      .values({
-        code: linkCode,
-        flowId,
-        postId,
-        contactId: null,
-        channel,
-        label: flowName,
-        iosUrl,
-        androidUrl,
-        fallbackUrl,
-        clicks: 0,
-        createdAt: now,
-      })
-      .run();
+    if (canTrack) {
+      db.insert(smartLinks)
+        .values({
+          code: linkCode,
+          flowId,
+          postId,
+          contactId: null,
+          channel,
+          label: flowName,
+          iosUrl,
+          androidUrl,
+          fallbackUrl,
+          clicks: 0,
+          createdAt: now,
+        })
+        .run();
+    }
 
     const dmText =
       (args.dmText ? String(args.dmText) : "") ||
@@ -1258,13 +1366,21 @@ async function handleToolCall(
     const now = new Date().toISOString();
     const flowId = `flow-${crypto.randomUUID().slice(0, 8)}`;
     const linkCode = `fc_${crypto.randomUUID().slice(0, 6)}`;
-    const trackedUrl = `${origin}/l/${linkCode}`;
 
     const iosUrl = String(
       args.iosUrl || args.url || "https://apps.apple.com"
     ).trim();
     const androidUrl = args.androidUrl ? String(args.androidUrl).trim() : "";
     const fallbackUrl = String(args.url || iosUrl).trim();
+
+    const canTrack = args.trackLink !== false && !isLocalOrigin(origin);
+    const buttonDestinationUrl = canTrack
+      ? `${origin}/l/${linkCode}`
+      : iosUrl || fallbackUrl;
+    const warning =
+      !canTrack && args.trackLink !== false
+        ? `Skipped /l/${linkCode} link wrapper because server origin (${origin}) is local and APP_PUBLIC_URL is unset — used raw destination URL (${buttonDestinationUrl}) so live IG commenters never receive a dead localhost link.`
+        : undefined;
 
     const built = buildPostAutomationGraph({
       postStatus:
@@ -1279,6 +1395,18 @@ async function handleToolCall(
       caption: args.caption ? String(args.caption) : undefined,
       transcript: args.transcript ? String(args.transcript) : undefined,
       keyword: args.keyword ? String(args.keyword) : undefined,
+      keywords: Array.isArray(args.keywords)
+        ? args.keywords.map(String)
+        : undefined,
+      excludeKeywords: Array.isArray(args.excludeKeywords)
+        ? args.excludeKeywords.map(String)
+        : undefined,
+      publicReplies: Array.isArray(args.publicReplies)
+        ? args.publicReplies.map(String)
+        : undefined,
+      openerText: args.openerText ? String(args.openerText) : undefined,
+      deliverText: args.deliverText ? String(args.deliverText) : undefined,
+      buttonLabel: args.buttonLabel ? String(args.buttonLabel) : undefined,
       appName: args.appName ? String(args.appName) : undefined,
       channel: args.channel === "tiktok" ? "tiktok" : "instagram",
       goal:
@@ -1291,7 +1419,7 @@ async function handleToolCall(
       iosUrl,
       androidUrl: androidUrl || undefined,
       url: fallbackUrl,
-      trackedUrl,
+      trackedUrl: buttonDestinationUrl,
       tone:
         args.tone === "casual" ||
         args.tone === "founder" ||
@@ -1313,22 +1441,26 @@ async function handleToolCall(
         : built.postStatus === "live"
           ? "active"
           : "draft";
+    const projectId = args.projectId ? String(args.projectId).trim() || null : null;
 
-    db.insert(smartLinks)
-      .values({
-        code: linkCode,
-        flowId,
-        postId: built.postId,
-        contactId: null,
-        channel: built.channel,
-        label: built.name,
-        iosUrl,
-        androidUrl,
-        fallbackUrl,
-        clicks: 0,
-        createdAt: now,
-      })
-      .run();
+    if (canTrack) {
+      db.insert(smartLinks)
+        .values({
+          code: linkCode,
+          flowId,
+          postId: built.postId,
+          contactId: null,
+          projectId,
+          channel: built.channel,
+          label: built.name,
+          iosUrl,
+          androidUrl,
+          fallbackUrl,
+          clicks: 0,
+          createdAt: now,
+        })
+        .run();
+    }
 
     db.insert(flows)
       .values({
@@ -1337,6 +1469,7 @@ async function handleToolCall(
         description: built.description,
         channel: built.channel,
         accountId: args.accountId ? String(args.accountId).trim() || null : null,
+        projectId,
         status: flowStatus,
         nodesJson: JSON.stringify(built.nodes),
         edgesJson: JSON.stringify(built.edges),
@@ -1355,27 +1488,167 @@ async function handleToolCall(
       postStatus: built.postStatus,
       postId: built.postId,
       keyword: built.keyword,
+      keywords: built.keywords,
       topic: built.topic,
       goal: built.goal,
-      shortUrl: trackedUrl,
+      linkTracked: canTrack,
+      buttonUrl: buttonDestinationUrl,
+      shortUrl: canTrack ? buttonDestinationUrl : null,
+      ...(warning ? { warning } : {}),
       nodesCount: built.nodes.length,
       editorUrl: `${origin}/flows/${flowId}?mode=${built.preferredMode}`,
     };
   }
 
+  if (name === "list_recent_posts") {
+    const accountId = args.accountId ? String(args.accountId).trim() : undefined;
+    const limit = typeof args.limit === "number" ? args.limit : 20;
+    return await listInstagramRecentMedia({ accountId, limit });
+  }
+
+  if (name === "update_flow") {
+    const flowId = String(args.flowId || "").trim();
+    if (!flowId) return { error: "flowId is required." };
+    const row = db.select().from(flows).where(eq(flows.id, flowId)).get();
+    if (!row) return { error: `Flow not found: ${flowId}` };
+
+    const parsed = serializeFlow(row);
+    let nextNodes = parsed.nodes;
+
+    // 1. Apply opener/delivery/publicReplies optimization if provided
+    if (args.openerText || args.deliverText || Array.isArray(args.publicReplies)) {
+      const opt = applyFlowOptimization(nextNodes, {
+        openerMessage: args.openerText ? String(args.openerText) : undefined,
+        deliveryMessage: args.deliverText ? String(args.deliverText) : undefined,
+        publicReplies: Array.isArray(args.publicReplies)
+          ? args.publicReplies.map(String)
+          : undefined,
+      });
+      nextNodes = opt.nodes;
+    }
+
+    // 2. Apply trigger keywords/excludeKeywords/postId and delivery buttonLabel/buttonUrl
+    nextNodes = nextNodes.map((n) => {
+      if (n.type === "trigger") {
+        const nextData = { ...n.data };
+        if (Array.isArray(args.keywords)) {
+          const cleaned = Array.from(
+            new Set(args.keywords.map((k) => String(k).trim().toUpperCase()).filter(Boolean))
+          );
+          if (cleaned.length > 0) nextData.keywords = cleaned;
+        }
+        if (Array.isArray(args.excludeKeywords)) {
+          nextData.excludeKeywords = args.excludeKeywords
+            .map((k) => String(k).trim())
+            .filter(Boolean);
+        }
+        if (typeof args.postId === "string" && args.postId.trim()) {
+          nextData.postId = args.postId.trim();
+        }
+        return { ...n, data: nextData };
+      }
+      if (n.type === "message" && (args.buttonLabel || args.buttonUrl)) {
+        const msgData = n.data as {
+          label: string;
+          text: string;
+          buttons: Array<{ id: string; label: string; type: "quick_reply" | "url"; url?: string }>;
+          [key: string]: unknown;
+        };
+        const buttons = Array.isArray(msgData.buttons) ? msgData.buttons : [];
+        const hasUrlBtn = buttons.some((b) => b.type === "url");
+        if (hasUrlBtn) {
+          return {
+            ...n,
+            data: {
+              ...msgData,
+              buttons: buttons.map((b) =>
+                b.type === "url"
+                  ? {
+                      ...b,
+                      ...(args.buttonLabel ? { label: String(args.buttonLabel).trim() } : {}),
+                      ...(args.buttonUrl ? { url: String(args.buttonUrl).trim() } : {}),
+                    }
+                  : b
+              ),
+            },
+          };
+        }
+      }
+      return n;
+    });
+
+    const now = new Date().toISOString();
+    db.update(flows)
+      .set({
+        name: args.name ? String(args.name).trim() : row.name,
+        status:
+          args.status === "active" || args.status === "draft"
+            ? args.status
+            : row.status,
+        accountId:
+          args.accountId !== undefined
+            ? args.accountId
+              ? String(args.accountId).trim() || null
+              : null
+            : row.accountId,
+        projectId:
+          args.projectId !== undefined
+            ? args.projectId
+              ? String(args.projectId).trim() || null
+              : null
+            : row.projectId,
+        nodesJson: JSON.stringify(nextNodes),
+        updatedAt: now,
+      })
+      .where(eq(flows.id, flowId))
+      .run();
+
+    const refreshed = db.select().from(flows).where(eq(flows.id, flowId)).get()!;
+    return {
+      ok: true,
+      flow: {
+        id: refreshed.id,
+        name: refreshed.name,
+        status: refreshed.status,
+        accountId: refreshed.accountId,
+        projectId: refreshed.projectId,
+        updatedAt: refreshed.updatedAt,
+      },
+    };
+  }
+
   if (name === "bind_post_to_flow") {
     const flowId = String(args.flowId || "").trim();
-    const postId = String(args.postId || "").trim();
+    let postId = String(args.postId || "").trim();
     const postUrl = args.postUrl ? String(args.postUrl).trim() : undefined;
     const activate = args.activate !== false;
 
-    if (!flowId || !postId) {
-      return { error: "Both flowId and postId are required." };
+    if (!flowId || (!postId && !postUrl)) {
+      return { error: "flowId and either postId or postUrl are required." };
     }
 
     const row = db.select().from(flows).where(eq(flows.id, flowId)).get();
     if (!row) {
       return { error: `Flow not found: ${flowId}` };
+    }
+
+    let resolvedFromPermalink = false;
+    if (!postId && postUrl) {
+      const resolved = await resolveInstagramMediaIdFromUrl(
+        postUrl,
+        (args.accountId ? String(args.accountId).trim() : undefined) ||
+          row.accountId ||
+          undefined
+      );
+      if (!resolved.ok || !resolved.mediaId) {
+        return {
+          error:
+            resolved.error ||
+            "Could not auto-resolve postUrl to a numeric IG media_id.",
+        };
+      }
+      postId = resolved.mediaId;
+      resolvedFromPermalink = true;
     }
 
     const parsed = serializeFlow(row);
@@ -1426,6 +1699,7 @@ async function handleToolCall(
       postStatus: "live",
       postId,
       postUrl: postUrl || null,
+      resolvedFromPermalink,
       editorUrl: `${origin}/flows/${flowId}`,
     };
   }

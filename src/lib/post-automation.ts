@@ -30,6 +30,8 @@ export interface PostAutomationInput {
   transcript?: string;
   hook?: string;
   keyword?: string;
+  keywords?: string[];
+  excludeKeywords?: string[];
   appName?: string;
   channel?: ChannelType;
   goal?: PostAutomationGoal;
@@ -40,6 +42,10 @@ export interface PostAutomationInput {
   tone?: PostAutomationTone;
   warmOpener?: boolean;
   winningOpenerHint?: string;
+  publicReplies?: string[];
+  openerText?: string;
+  deliverText?: string;
+  buttonLabel?: string;
 }
 
 export interface PostAutomationGraph {
@@ -49,6 +55,7 @@ export interface PostAutomationGraph {
   postStatus: PostAutomationStatus;
   postId: string | null;
   keyword: string;
+  keywords: string[];
   topic: string;
   goal: PostAutomationGoal;
   preferredMode: "simple" | "canvas";
@@ -124,9 +131,18 @@ export function extractKeywordFromPostContext(text: string): string {
   return "LINK";
 }
 
+export function truncateAtWordBoundary(text: string, maxLen: number): string {
+  const clean = text.trim().replace(/\s+/g, " ");
+  if (clean.length <= maxLen) return clean;
+  const slice = clean.slice(0, maxLen);
+  const lastSpace = slice.lastIndexOf(" ");
+  const cut = lastSpace >= Math.floor(maxLen * 0.5) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[,;:\-–—\s]+$/, "")}…`;
+}
+
 function inferTopic(input: PostAutomationInput): string {
   const explicit = (input.topic || input.postTitle || "").trim();
-  if (explicit) return explicit.slice(0, 70);
+  if (explicit) return truncateAtWordBoundary(explicit, 70);
 
   const rawSource = (input.hook || input.caption || input.transcript || "").trim();
   if (rawSource) {
@@ -135,7 +151,7 @@ function inferTopic(input: PostAutomationInput): string {
       .map((s) => s.replace(/#\S+/g, "").trim())
       .find((s) => s.length >= 6);
     if (firstLine) {
-      return firstLine.length > 60 ? `${firstLine.slice(0, 57)}…` : firstLine;
+      return truncateAtWordBoundary(firstLine, 60);
     }
   }
 
@@ -172,9 +188,25 @@ export function buildPostAutomationGraph(
     .filter(Boolean)
     .join("\n");
 
-  const keyword = (
-    input.keyword?.trim() || extractKeywordFromPostContext(combinedText)
-  ).toUpperCase();
+  const normalizedKeywords = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(input.keywords) ? input.keywords : []),
+        ...(input.keyword?.trim() ? [input.keyword] : []),
+      ]
+        .map((k) => String(k || "").trim().toUpperCase())
+        .filter(Boolean)
+    )
+  );
+  const keywords =
+    normalizedKeywords.length > 0
+      ? normalizedKeywords
+      : [extractKeywordFromPostContext(combinedText).toUpperCase()];
+  const keyword = keywords[0];
+
+  const excludeKeywords = Array.isArray(input.excludeKeywords)
+    ? input.excludeKeywords.map((k) => String(k || "").trim()).filter(Boolean)
+    : [];
 
   const topic = inferTopic(input);
   const appName = input.appName?.trim() || undefined;
@@ -199,7 +231,7 @@ export function buildPostAutomationGraph(
     ...(appName ? { appName } : {}),
   };
 
-  const shortTopic = topic.length > 36 ? `${topic.slice(0, 33)}…` : topic;
+  const shortTopic = truncateAtWordBoundary(topic, 40);
   const statusTag = postStatus === "upcoming" ? "[Upcoming] " : "";
   const name = `${statusTag}${isTT ? "TikTok" : "IG"} "${keyword}" — ${shortTopic}`;
   const description =
@@ -207,27 +239,34 @@ export function buildPostAutomationGraph(
       ? `Pre-built for upcoming post (${topic}). Ready to bind postId when published.`
       : `Context-aware automation for post ${cleanedPostId} (${topic}).`;
 
-  const publicReplies = [
-    `{Just sent|Dropped} you the details on ${shortTopic} in DMs! ✨`,
-    `Check your inbox — sent over what I mentioned in the video {🙌|🚀}`,
-    `{Sent!|Just DM'd you!} Let me know what you think about ${shortTopic}`,
-  ];
+  const customPublicReplies = Array.isArray(input.publicReplies)
+    ? input.publicReplies.map((r) => String(r || "").trim()).filter(Boolean)
+    : [];
+  const publicReplies =
+    customPublicReplies.length > 0
+      ? customPublicReplies
+      : [
+          `{Just sent|Dropped} you the details on ${shortTopic} in DMs! ✨`,
+          `Check your inbox — sent over what I mentioned in the video {🙌|🚀}`,
+          `{Sent!|Just DM'd you!} Let me know what you think about ${shortTopic}`,
+        ];
 
   const triggerNode: FlowNode = {
     id: "post-trig",
     type: "trigger",
     position: { x: 40, y: 150 },
     data: {
-      label: `${isTT ? "TikTok" : "IG"} Comment: ${keyword}`,
+      label: `${isTT ? "TikTok" : "IG"} Comment: ${keywords.join(" / ")}`,
       triggerType: isTT ? "tt_comment" : "ig_comment",
-      keywords: [keyword],
+      keywords,
+      ...(excludeKeywords.length > 0 ? { excludeKeywords } : {}),
       matchMode: "contains",
       fuzzyMatch: true,
       cooldownHours: 24,
       postId: postStatus === "live" && cleanedPostId ? cleanedPostId : "any",
       postCaption: input.caption?.trim() || topic,
       publicReplies,
-      publicReply: `Just sent you the details on ${shortTopic} in DMs! ✨`,
+      publicReply: publicReplies[0],
       postContext,
     },
   };
@@ -364,6 +403,7 @@ export function buildPostAutomationGraph(
       postStatus,
       postId: cleanedPostId || null,
       keyword,
+      keywords,
       topic,
       goal,
       preferredMode: "canvas",
@@ -373,13 +413,15 @@ export function buildPostAutomationGraph(
     };
   }
 
-  const ctaLabel = ctaLabelForGoal(goal, appName);
+  const ctaLabel =
+    input.buttonLabel?.trim() || ctaLabelForGoal(goal, appName);
   const deliveryCopy =
-    goal === "waitlist"
+    input.deliverText?.trim() ||
+    (goal === "waitlist"
       ? `{Awesome|Here you go} {{first_name}}! Tap below to lock in early access${appName ? ` to ${appName}` : ""}:`
       : goal === "lead_magnet"
         ? `{Awesome|Here you go} {{first_name}}! Here is the ${shortTopic} resource from the video:`
-        : `{Awesome|Here you go} {{first_name}}! Tap below to grab ${appName || "the app"} (auto-routes iOS & Android):`;
+        : `{Awesome|Here you go} {{first_name}}! Tap below to grab ${appName || "the app"} (auto-routes iOS & Android):`);
 
   if (warmOpener) {
     const nodes: FlowNode[] = [
@@ -391,6 +433,7 @@ export function buildPostAutomationGraph(
         data: {
           label: "Warm Opener (Linkless)",
           text:
+            input.openerText?.trim() ||
             openerHint ||
             `${greeting} Saw your "${keyword}" comment on ${shortTopic} — want me to send over the link?`,
           buttons: [
@@ -441,6 +484,7 @@ export function buildPostAutomationGraph(
       postStatus,
       postId: cleanedPostId || null,
       keyword,
+      keywords,
       topic,
       goal,
       preferredMode: "simple",
@@ -458,7 +502,9 @@ export function buildPostAutomationGraph(
       position: { x: 420, y: 130 },
       data: {
         label: "Direct DM Delivery",
-        text: `${greeting} Saw your "${keyword}" comment on ${shortTopic} — ${deliveryCopy}`,
+        text:
+          input.deliverText?.trim() ||
+          `${greeting} Saw your "${keyword}" comment on ${shortTopic} — ${deliveryCopy}`,
         ...(androidUrl ? { androidUrl } : {}),
         buttons: [
           {
@@ -483,6 +529,7 @@ export function buildPostAutomationGraph(
     postStatus,
     postId: cleanedPostId || null,
     keyword,
+    keywords,
     topic,
     goal,
     preferredMode: "simple",
