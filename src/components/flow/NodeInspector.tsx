@@ -212,6 +212,26 @@ export function NodeInspector({
                       </p>
                     </div>
 
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Exclude Keywords (comma-separated)
+                      </label>
+                      <input
+                        type="text"
+                        value={(d.excludeKeywords || []).join(", ")}
+                        onChange={(e) =>
+                          update({
+                            excludeKeywords: e.target.value
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        placeholder="e.g. scam, fake, spam"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      />
+                    </div>
+
                     <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-semibold text-slate-600">
@@ -464,6 +484,7 @@ export function NodeInspector({
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
                 >
                   <option value="tag">Contact Tag</option>
+                  <option value="clicked_link">Clicked Tracked Link</option>
                   <option value="custom_field">Custom Field</option>
                   <option value="last_message">Last Message Text</option>
                 </select>
@@ -493,10 +514,16 @@ export function NodeInspector({
                   onChange={(e) => update({ operator: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
                 >
-                  {d.field === "tag" ? (
+                  {d.field === "tag" || d.field === "clicked_link" ? (
                     <>
-                      <option value="has">Has Tag</option>
-                      <option value="not_has">Does Not Have Tag</option>
+                      <option value="has">
+                        {d.field === "clicked_link" ? "Has Clicked Link" : "Has Tag"}
+                      </option>
+                      <option value="not_has">
+                        {d.field === "clicked_link"
+                          ? "Has NOT Clicked Link"
+                          : "Does Not Have Tag"}
+                      </option>
                     </>
                   ) : (
                     <>

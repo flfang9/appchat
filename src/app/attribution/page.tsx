@@ -12,11 +12,17 @@ import {
   Terminal,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ACTIVE_PROJECT_EVENT, getActiveProjectId } from "@/lib/active-project";
 import { formatCurrency } from "@/lib/attribution";
 import { formatRelativeTime } from "@/lib/format";
 import type { ContactRecord, FlowRecord } from "@/lib/types";
 
 interface AttributionPayload {
+  project?: {
+    id: string;
+    name: string;
+    mode: "creator" | "app_campaign";
+  } | null;
   summary: {
     totalTriggers: number;
     totalClicks: number;
@@ -38,6 +44,17 @@ interface AttributionPayload {
     clicks: number;
     installs: number;
     trials: number;
+    purchases: number;
+    revenueCents: number;
+    revPerDmCents: number;
+  }[];
+  perAccount?: {
+    accountId: string;
+    username: string;
+    flowCount: number;
+    triggers: number;
+    clicks: number;
+    ctr: number;
     purchases: number;
     revenueCents: number;
     revPerDmCents: number;
@@ -119,7 +136,12 @@ export default function AttributionPage() {
   };
 
   const refresh = async () => {
-    const res = await fetch("/api/attribution");
+    const pid = getActiveProjectId();
+    const res = await fetch(
+      pid
+        ? `/api/attribution?projectId=${encodeURIComponent(pid)}`
+        : "/api/attribution"
+    );
     if (res.ok) {
       setData(await res.json());
     }
@@ -127,28 +149,40 @@ export default function AttributionPage() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      fetch("/api/attribution").then((r) => r.json()),
-      fetch("/api/flows").then((r) => r.json()),
-      fetch("/api/contacts").then((r) => r.json()),
-    ]).then(([attr, fl, ct]) => {
-      if (cancelled) return;
-      setData(attr);
-      setFlows(fl);
-      setContacts(ct);
-      if (fl.length > 0) {
-        setFlowId(fl[0].id);
-        setSimFlowId(fl[0].id);
-      }
-      if (ct.length > 0) {
-        setSimContactId(ct[0].id);
-      }
-      if (typeof window !== "undefined") {
-        setOrigin(window.location.origin);
-      }
-    });
+    const load = () => {
+      const pid = getActiveProjectId();
+      const attrUrl = pid
+        ? `/api/attribution?projectId=${encodeURIComponent(pid)}`
+        : "/api/attribution";
+      const flowsUrl = pid
+        ? `/api/flows?projectId=${encodeURIComponent(pid)}`
+        : "/api/flows";
+      Promise.all([
+        fetch(attrUrl).then((r) => r.json()),
+        fetch(flowsUrl).then((r) => r.json()),
+        fetch("/api/contacts").then((r) => r.json()),
+      ]).then(([attr, fl, ct]) => {
+        if (cancelled) return;
+        setData(attr);
+        setFlows(fl);
+        setContacts(ct);
+        if (fl.length > 0) {
+          setFlowId(fl[0].id);
+          setSimFlowId(fl[0].id);
+        }
+        if (ct.length > 0) {
+          setSimContactId(ct[0].id);
+        }
+        if (typeof window !== "undefined") {
+          setOrigin(window.location.origin);
+        }
+      });
+    };
+    load();
+    window.addEventListener(ACTIVE_PROJECT_EVENT, load);
     return () => {
       cancelled = true;
+      window.removeEventListener(ACTIVE_PROJECT_EVENT, load);
     };
   }, []);
 
@@ -315,11 +349,18 @@ if let (data, _) = try? await URLSession.shared.data(for: req),
               RevenueCat · Adapty · Superwall Ready
             </div>
             <h1 className="text-2xl font-semibold tracking-[-0.03em] text-zinc-950">
-              Mobile App Attribution
+              {data?.project
+                ? `${data.project.name} · ${
+                    data.project.mode === "creator"
+                      ? "Distribution & Clicks"
+                      : "App Revenue Attribution"
+                  }`
+                : "Mobile App Attribution"}
             </h1>
             <p className="text-xs text-zinc-500 mt-1">
-              Track every Instagram &amp; TikTok DM all the way to iOS/Android
-              installs, trials, and paid subscriptions.
+              {data?.project?.mode === "creator"
+                ? "Track DM triggers, tracked link clicks, CTR, and top-performing Reels/posts for your creator distribution."
+                : "Track every Instagram & TikTok DM all the way to iOS/Android installs, trials, and paid subscriptions."}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -396,6 +437,48 @@ if let (data, _) = try? await URLSession.shared.data(for: req),
                   </div>
                   <div className="mt-0.5 text-[11px] text-zinc-500">
                     {st.detail}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Per-Account Creator Fleet Leaderboard */}
+        {(data?.perAccount?.length ?? 0) > 0 && (
+          <div className="rounded-xl border border-zinc-200/80 bg-white overflow-hidden">
+            <div className="px-5 py-3 border-b border-zinc-100 flex items-center justify-between">
+              <h2 className="text-xs font-semibold text-zinc-950">
+                Creator Account Leaderboard ({data!.perAccount!.length})
+              </h2>
+              <span className="text-[11px] text-zinc-400">
+                Grouped by connected IG account
+              </span>
+            </div>
+            <div className="divide-y divide-zinc-100 text-xs">
+              {data!.perAccount!.map((acc) => (
+                <div
+                  key={acc.accountId}
+                  className="px-5 py-2.5 flex items-center justify-between gap-4"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-medium text-zinc-950 truncate">
+                      {acc.username}
+                    </span>
+                    <span className="text-[11px] text-zinc-400">
+                      {acc.flowCount} flow{acc.flowCount === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-4 tabular-nums text-zinc-600 shrink-0">
+                    <span>{acc.triggers} DMs</span>
+                    <span>
+                      {acc.clicks} clicks ({acc.ctr}%)
+                    </span>
+                    {data?.project?.mode !== "creator" && (
+                      <span className="font-semibold text-emerald-700">
+                        {formatCurrency(acc.revenueCents)} ({acc.purchases} paid)
+                      </span>
+                    )}
                   </div>
                 </div>
               ))}

@@ -1,11 +1,23 @@
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 
+export const projects = sqliteTable("projects", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  mode: text("mode").notNull().default("app_campaign"), // creator | app_campaign
+  description: text("description").notNull().default(""),
+  defaultIosUrl: text("default_ios_url").notNull().default(""),
+  defaultAndroidUrl: text("default_android_url").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const flows = sqliteTable("flows", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
   channel: text("channel").notNull().default("instagram"),
   accountId: text("account_id"),
+  projectId: text("project_id"),
   status: text("status").notNull().default("active"),
   nodesJson: text("nodes_json").notNull(),
   edgesJson: text("edges_json").notNull(),
@@ -76,6 +88,7 @@ export const igAccounts = sqliteTable("ig_accounts", {
   name: text("name").notNull().default(""),
   accessToken: text("access_token").notNull(),
   tokenExpiresAt: text("token_expires_at"),
+  projectId: text("project_id"),
   status: text("status").notNull().default("connected"), // connected | pending_invite | error
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -86,6 +99,7 @@ export const smartLinks = sqliteTable("smart_links", {
   flowId: text("flow_id"),
   postId: text("post_id"),
   contactId: text("contact_id"),
+  projectId: text("project_id"),
   channel: text("channel").notNull().default("instagram"),
   variant: text("variant"),
   label: text("label").notNull().default("App Download"),
@@ -103,6 +117,7 @@ export const attributionEvents = sqliteTable("attribution_events", {
   flowId: text("flow_id"),
   postId: text("post_id"),
   contactId: text("contact_id"),
+  projectId: text("project_id"),
   provider: text("provider").notNull().default("appchat"),
   eventType: text("event_type").notNull(), // click | install | trial_started | purchase | refund
   platform: text("platform").notNull().default("ios"), // ios | android | web
@@ -129,6 +144,7 @@ export const clickFingerprints = sqliteTable("click_fingerprints", {
 
 export const playbookMemories = sqliteTable("playbook_memories", {
   id: text("id").primaryKey(),
+  projectId: text("project_id"),
   signal: text("signal").notNull(),
   pattern: text("pattern").notNull(),
   winningReply: text("winning_reply").notNull(),

@@ -1,13 +1,22 @@
 import crypto from "node:crypto";
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { flows } from "@/db/schema";
 import { serializeFlow } from "@/lib/serializers";
 import type { FlowEdge, FlowNode } from "@/lib/types";
 
-export async function GET() {
-  const rows = db.select().from(flows).orderBy(desc(flows.updatedAt)).all();
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const projectId = (searchParams.get("projectId") || "").trim();
+  const rows = projectId
+    ? db
+        .select()
+        .from(flows)
+        .where(eq(flows.projectId, projectId))
+        .orderBy(desc(flows.updatedAt))
+        .all()
+    : db.select().from(flows).orderBy(desc(flows.updatedAt)).all();
   return NextResponse.json(rows.map(serializeFlow));
 }
 
@@ -64,6 +73,7 @@ export async function POST(request: Request) {
     description: body.description || "Custom DM automation flow",
     channel: body.channel || "instagram",
     accountId: body.accountId ? String(body.accountId).trim() || null : null,
+    projectId: body.projectId ? String(body.projectId).trim() || null : null,
     status: body.status || "draft",
     nodesJson: JSON.stringify(defaultNodes),
     edgesJson: JSON.stringify(defaultEdges),

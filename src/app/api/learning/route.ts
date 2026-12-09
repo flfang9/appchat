@@ -11,8 +11,10 @@ import {
   runAutonomousLearningCycle,
 } from "@/lib/learning-server";
 
-export async function GET() {
-  return NextResponse.json(getFullLearningState());
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const projectId = searchParams.get("projectId");
+  return NextResponse.json(getFullLearningState(projectId));
 }
 
 export async function POST(request: Request) {

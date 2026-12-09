@@ -16,11 +16,18 @@ import {
   X,
   BarChart3,
   Brain,
+  FolderKanban,
+  Plus,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
 import { AppChatLogo } from "./AppChatLogo";
 import { InstagramIcon } from "./InstagramIcon";
+import {
+  ACTIVE_PROJECT_EVENT,
+  getActiveProjectId,
+  setActiveProjectId,
+} from "@/lib/active-project";
 import type { ContactRecord, FlowRecord } from "@/lib/types";
 
 const NAV_ITEMS = [
@@ -53,6 +60,33 @@ export function AppShell({
   const [cmdQuery, setCmdQuery] = useState("");
   const [cmdFlows, setCmdFlows] = useState<FlowRecord[]>([]);
   const [cmdContacts, setCmdContacts] = useState<ContactRecord[]>([]);
+  const [projectsList, setProjectsList] = useState<
+    { id: string; name: string; mode: "creator" | "app_campaign" }[]
+  >([]);
+  const [activeProject, setActiveProject] = useState<string>("");
+  const [creatingProj, setCreatingProj] = useState(false);
+  const [newProjName, setNewProjName] = useState("");
+  const [newProjMode, setNewProjMode] = useState<"creator" | "app_campaign">(
+    "app_campaign"
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/projects")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled) return;
+        setActiveProject(getActiveProjectId());
+        if (Array.isArray(d?.projects)) setProjectsList(d.projects);
+      })
+      .catch(() => {});
+    const onProjChange = () => setActiveProject(getActiveProjectId());
+    window.addEventListener(ACTIVE_PROJECT_EVENT, onProjChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(ACTIVE_PROJECT_EVENT, onProjChange);
+    };
+  }, []);
 
   useEffect(() => {
     Promise.all([
@@ -161,6 +195,102 @@ export function AppShell({
               </button>
             )}
           </div>
+
+          {/* Project / Campaign Switcher */}
+          {!collapsed && (
+            <div className="px-2.5 pb-2">
+              <div className="flex items-center gap-1">
+                <div className="relative flex-1 min-w-0">
+                  <FolderKanban className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400" />
+                  <select
+                    value={activeProject}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setActiveProject(val);
+                      setActiveProjectId(val);
+                    }}
+                    title="Filter workspace by Project / Campaign"
+                    className="w-full appearance-none rounded-lg border border-zinc-200/80 bg-white pl-7 pr-2 py-1.5 text-[12px] font-medium text-zinc-800 focus:border-zinc-900 focus:outline-none truncate"
+                  >
+                    <option value="">All Projects</option>
+                    {projectsList.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.mode === "creator" ? "Creator" : "App"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreatingProj((v) => !v)}
+                  title="New Project / Campaign"
+                  className="p-1.5 rounded-lg border border-zinc-200/80 bg-white text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {creatingProj && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!newProjName.trim()) return;
+                    const res = await fetch("/api/projects", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        name: newProjName.trim(),
+                        mode: newProjMode,
+                      }),
+                    });
+                    if (res.ok) {
+                      const created = await res.json();
+                      setProjectsList((prev) => [created, ...prev]);
+                      setActiveProject(created.id);
+                      setActiveProjectId(created.id);
+                      setNewProjName("");
+                      setCreatingProj(false);
+                    }
+                  }}
+                  className="mt-2 space-y-1.5 rounded-lg border border-zinc-200 bg-white p-2 shadow-xs"
+                >
+                  <input
+                    value={newProjName}
+                    onChange={(e) => setNewProjName(e.target.value)}
+                    placeholder="Project name..."
+                    className="w-full rounded border border-zinc-200 px-2 py-1 text-xs focus:border-zinc-900 focus:outline-none"
+                    autoFocus
+                  />
+                  <select
+                    value={newProjMode}
+                    onChange={(e) =>
+                      setNewProjMode(
+                        e.target.value === "creator" ? "creator" : "app_campaign"
+                      )
+                    }
+                    className="w-full rounded border border-zinc-200 bg-white px-2 py-1 text-[11px]"
+                  >
+                    <option value="creator">Creator Distribution (Links/CTR)</option>
+                    <option value="app_campaign">App Campaign (Fleet → MRR)</option>
+                  </select>
+                  <div className="flex justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setCreatingProj(false)}
+                      className="px-2 py-0.5 text-[11px] text-zinc-500 hover:text-zinc-800"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="rounded bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-zinc-800"
+                    >
+                      Create
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
 
           {/* Search Trigger */}
           <div className="px-2.5 pb-2">

@@ -86,6 +86,16 @@ export function matchesTrigger(
     }
   }
 
+  const normalized = text.trim().toLowerCase();
+
+  // Exclude keywords guard (prevents auto-DMing spam/negative comments)
+  const excludeKws = (triggerData.excludeKeywords || [])
+    .map((k) => k.trim().toLowerCase())
+    .filter(Boolean);
+  if (excludeKws.some((k) => normalized.includes(k))) {
+    return { matched: false };
+  }
+
   const matchResult = (viaFuzzy?: boolean) => ({
     matched: true,
     ...(viaFuzzy ? { viaFuzzy: true } : {}),
@@ -96,7 +106,6 @@ export function matchesTrigger(
     return matchResult();
   }
 
-  const normalized = text.trim().toLowerCase();
   const keywords = (triggerData.keywords || [])
     .map((k) => k.trim().toLowerCase())
     .filter(Boolean);
@@ -151,9 +160,15 @@ export function pickPublicReply(
 export function evaluateCondition(
   cond: ConditionNodeData,
   contact: ContactRecord,
-  lastText: string
+  lastText: string,
+  ctx?: { clickedLink?: boolean }
 ): boolean {
   const targetVal = (cond.value || "").trim().toLowerCase();
+
+  if (cond.field === "clicked_link") {
+    const clicked = Boolean(ctx?.clickedLink);
+    return cond.operator === "not_has" ? !clicked : clicked;
+  }
 
   if (cond.field === "tag") {
     const hasTag = contact.tags.some((t) => t.toLowerCase() === targetVal);

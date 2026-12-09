@@ -35,6 +35,7 @@ export interface DistilledWinResult {
 export function distillPlaybookWinFromConversion(params: {
   contactId: string;
   flowId?: string | null;
+  projectId?: string | null;
   revenueCents: number;
 }): DistilledWinResult {
   const recentMsgs = db
@@ -98,6 +99,7 @@ export function distillPlaybookWinFromConversion(params: {
   db.insert(playbookMemories)
     .values({
       id,
+      projectId: params.projectId ?? flowRow?.projectId ?? null,
       signal: primarySignal,
       pattern,
       winningReply,
@@ -149,17 +151,43 @@ export interface FullLearningState {
   runs: LearningRunRecord[];
 }
 
-export function getFullLearningState(): FullLearningState {
-  const allFlows = db.select().from(flows).all().map(serializeFlow);
-  const allRuns = db.select().from(executionLogs).all();
-  const allLinks = db.select().from(smartLinks).all();
+export function getFullLearningState(projectId?: string | null): FullLearningState {
+  const pid = projectId?.trim() || null;
+  const allFlowsRaw = db.select().from(flows).all().map(serializeFlow);
+  const allFlows = pid
+    ? allFlowsRaw.filter((f) => f.projectId === pid)
+    : allFlowsRaw;
+  const flowIdSet = new Set(allFlows.map((f) => f.id));
+
+  const allRunsRaw = db.select().from(executionLogs).all();
+  const allRuns = pid
+    ? allRunsRaw.filter((r) => flowIdSet.has(r.flowId))
+    : allRunsRaw;
+
+  const allLinksRaw = db.select().from(smartLinks).all();
+  const allLinks = pid
+    ? allLinksRaw.filter(
+        (l) => l.projectId === pid || (l.flowId && flowIdSet.has(l.flowId))
+      )
+    : allLinksRaw;
+
   const allContacts = db.select().from(contacts).all().map(serializeContact);
-  const allEvents = db.select().from(attributionEvents).all();
-  const allMemories = db
+
+  const allEventsRaw = db.select().from(attributionEvents).all();
+  const allEvents = pid
+    ? allEventsRaw.filter(
+        (e) => e.projectId === pid || (e.flowId && flowIdSet.has(e.flowId))
+      )
+    : allEventsRaw;
+
+  const allMemoriesRaw = db
     .select()
     .from(playbookMemories)
     .orderBy(desc(playbookMemories.revenueCents))
     .all();
+  const allMemories = pid
+    ? allMemoriesRaw.filter((m) => m.projectId === pid)
+    : allMemoriesRaw;
 
   const report = computeFlowLearningMetrics({
     flows: allFlows,

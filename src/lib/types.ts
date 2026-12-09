@@ -27,6 +27,7 @@ export interface TriggerNodeData {
   label: string;
   triggerType: TriggerType;
   keywords: string[];
+  excludeKeywords?: string[];
   matchMode: "contains" | "exact" | "any";
   fuzzyMatch?: boolean;
   cooldownHours?: number;
@@ -55,7 +56,7 @@ export interface DelayNodeData {
 
 export interface ConditionNodeData {
   label: string;
-  field: "tag" | "custom_field" | "last_message";
+  field: "tag" | "custom_field" | "last_message" | "clicked_link";
   operator: "has" | "not_has" | "equals" | "contains";
   key?: string;
   value: string;
@@ -121,6 +122,7 @@ export interface FlowRecord {
   description: string;
   channel: ChannelType;
   accountId?: string | null;
+  projectId?: string | null;
   status: "active" | "draft";
   nodes: FlowNode[];
   edges: FlowEdge[];

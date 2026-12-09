@@ -235,6 +235,7 @@ export interface ConnectedIgAccount {
   name: string;
   accessToken: string;
   tokenExpiresAt?: string | null;
+  projectId?: string | null;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -249,6 +250,7 @@ export function upsertInstagramAccount(acc: {
   username: string;
   name?: string;
   accessToken: string;
+  projectId?: string | null;
   status?: string;
 }) {
   const now = new Date().toISOString();
@@ -266,6 +268,8 @@ export function upsertInstagramAccount(acc: {
         username: cleanHandle,
         name: acc.name ?? existing.name,
         accessToken: acc.accessToken || existing.accessToken,
+        projectId:
+          acc.projectId !== undefined ? acc.projectId : existing.projectId,
         status: acc.status ?? "connected",
         updatedAt: now,
       })
@@ -278,6 +282,7 @@ export function upsertInstagramAccount(acc: {
         username: cleanHandle,
         name: acc.name ?? cleanHandle,
         accessToken: acc.accessToken,
+        projectId: acc.projectId ?? null,
         status: acc.status ?? "connected",
         createdAt: now,
         updatedAt: now,

@@ -39,6 +39,12 @@ export async function PATCH(
           ? String(body.accountId).trim() || null
           : null
         : existing.accountId,
+    projectId:
+      body.projectId !== undefined
+        ? body.projectId
+          ? String(body.projectId).trim() || null
+          : null
+        : existing.projectId,
     status: body.status ?? existing.status,
     nodesJson: body.nodes ? JSON.stringify(body.nodes) : existing.nodesJson,
     edgesJson: body.edges ? JSON.stringify(body.edges) : existing.edgesJson,

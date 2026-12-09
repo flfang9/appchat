@@ -217,4 +217,39 @@ test("matchesTrigger enforces post-specific postId scoping and blocks upcoming p
     matchesTrigger(upcomingTrigger, "ig_comment", "START", "reel_live_1"),
     { matched: false }
   );
+
+  // Exclude keywords block spam/negative comments even on matchMode: "any"
+  const anyWithExclude: TriggerNodeData = {
+    label: "Any Comment",
+    triggerType: "ig_comment",
+    keywords: [],
+    excludeKeywords: ["scam", "spam"],
+    matchMode: "any",
+  };
+  assert.deepEqual(matchesTrigger(anyWithExclude, "ig_comment", "love this!"), {
+    matched: true,
+  });
+  assert.deepEqual(matchesTrigger(anyWithExclude, "ig_comment", "looks like a scam"), {
+    matched: false,
+  });
+
+  // clicked_link condition for non-clicker follow-up nudges
+  assert.equal(
+    evaluateCondition(
+      { label: "Clicked?", field: "clicked_link", operator: "not_has", value: "" },
+      sampleContact,
+      "",
+      { clickedLink: false }
+    ),
+    true
+  );
+  assert.equal(
+    evaluateCondition(
+      { label: "Clicked?", field: "clicked_link", operator: "not_has", value: "" },
+      sampleContact,
+      "",
+      { clickedLink: true }
+    ),
+    false
+  );
 });

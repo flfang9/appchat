@@ -7,8 +7,10 @@ import {
   clickFingerprints,
   contacts,
   flows,
+  igAccounts,
   messages,
   playbookMemories,
+  projects,
   smartLinks,
 } from "@/db/schema";
 import {
@@ -18,19 +20,47 @@ import {
   recordMobileAttributionEvent,
 } from "@/lib/attribution-server";
 
-export async function GET() {
-  const allFlows = db.select().from(flows).all();
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const projectId = (searchParams.get("projectId") || "").trim() || null;
+
+  const activeProject = projectId
+    ? db.select().from(projects).where(eq(projects.id, projectId)).get() ?? null
+    : null;
+
+  const allFlowsRaw = db.select().from(flows).all();
+  const allFlows = projectId
+    ? allFlowsRaw.filter((f) => f.projectId === projectId)
+    : allFlowsRaw;
+  const flowIdSet = new Set(allFlows.map((f) => f.id));
+
   const allContacts = db.select().from(contacts).all();
-  const allLinks = db
+  const allAccountsRaw = db.select().from(igAccounts).all();
+  const allAccounts = projectId
+    ? allAccountsRaw.filter((a) => a.projectId === projectId)
+    : allAccountsRaw;
+
+  const allLinksRaw = db
     .select()
     .from(smartLinks)
     .orderBy(desc(smartLinks.createdAt))
     .all();
-  const allEvents = db
+  const allLinks = projectId
+    ? allLinksRaw.filter(
+        (l) => l.projectId === projectId || (l.flowId && flowIdSet.has(l.flowId))
+      )
+    : allLinksRaw;
+
+  const allEventsRaw = db
     .select()
     .from(attributionEvents)
     .orderBy(desc(attributionEvents.createdAt))
     .all();
+  const allEvents = projectId
+    ? allEventsRaw.filter(
+        (e) => e.projectId === projectId || (e.flowId && flowIdSet.has(e.flowId))
+      )
+    : allEventsRaw;
 
   const totalTriggers = allFlows.reduce((s, f) => s + f.triggerCount, 0);
   const linkClicks = allLinks.reduce((s, l) => s + l.clicks, 0);
@@ -134,7 +164,49 @@ export async function GET() {
     (a, b) => b.revenueCents - a.revenueCents
   );
 
+  // Per-account Creator Leaderboard (for multi-creator app campaigns)
+  const perAccount = allAccounts
+    .map((acc) => {
+      const accFlows = allFlows.filter((f) => f.accountId === acc.id);
+      const accFlowIds = new Set(accFlows.map((f) => f.id));
+      const accTriggers = accFlows.reduce((s, f) => s + f.triggerCount, 0);
+      const accLinks = allLinks.filter(
+        (l) => l.flowId && accFlowIds.has(l.flowId)
+      );
+      const accEvents = allEvents.filter(
+        (e) => e.flowId && accFlowIds.has(e.flowId)
+      );
+      const accClicks = Math.max(
+        accLinks.reduce((s, l) => s + l.clicks, 0),
+        accEvents.filter((e) => e.eventType === "click").length
+      );
+      const accPurchases = accEvents.filter(
+        (e) => e.eventType === "purchase"
+      ).length;
+      const accRevenueCents = accEvents.reduce(
+        (s, e) => s + (e.revenueCents || 0),
+        0
+      );
+      return {
+        accountId: acc.id,
+        username: acc.username,
+        flowCount: accFlows.length,
+        triggers: accTriggers,
+        clicks: accClicks,
+        ctr:
+          accTriggers > 0
+            ? Math.round((accClicks / accTriggers) * 1000) / 10
+            : 0,
+        purchases: accPurchases,
+        revenueCents: accRevenueCents,
+        revPerDmCents:
+          accTriggers > 0 ? Math.round(accRevenueCents / accTriggers) : 0,
+      };
+    })
+    .sort((a, b) => b.revenueCents - a.revenueCents || b.clicks - a.clicks);
+
   return NextResponse.json({
+    project: activeProject,
     summary: {
       totalTriggers,
       totalClicks,
@@ -151,6 +223,7 @@ export async function GET() {
         trials > 0 ? Math.min(100, Math.round((purchases / trials) * 100)) : 0,
     },
     perFlow,
+    perAccount,
     topPosts,
     smartLinks: allLinks.map((l) => ({
       ...l,

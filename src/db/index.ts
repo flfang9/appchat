@@ -27,6 +27,17 @@ function initializeDatabase() {
   if (globalForDb.__dbInitialized) return;
 
   sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'app_campaign',
+      description TEXT NOT NULL DEFAULT '',
+      default_ios_url TEXT NOT NULL DEFAULT '',
+      default_android_url TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS flows (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -218,6 +229,11 @@ function initializeDatabase() {
     }
   };
   ensureColumn("flows", "account_id", "TEXT");
+  ensureColumn("flows", "project_id", "TEXT");
+  ensureColumn("ig_accounts", "project_id", "TEXT");
+  ensureColumn("smart_links", "project_id", "TEXT");
+  ensureColumn("attribution_events", "project_id", "TEXT");
+  ensureColumn("playbook_memories", "project_id", "TEXT");
   ensureColumn("contacts", "external_id", "TEXT");
   ensureColumn("smart_links", "post_id", "TEXT");
   ensureColumn("smart_links", "channel", "TEXT NOT NULL DEFAULT 'instagram'");

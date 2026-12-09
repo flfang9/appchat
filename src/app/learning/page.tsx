@@ -13,6 +13,7 @@ import {
   Plus,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ACTIVE_PROJECT_EVENT, getActiveProjectId } from "@/lib/active-project";
 import { formatCurrency } from "@/lib/attribution";
 import { formatRelativeTime } from "@/lib/format";
 import type { FullLearningState } from "@/lib/learning-server";
@@ -28,7 +29,10 @@ export default function LearningPage() {
   const [winningReply, setWinningReply] = useState("");
 
   const refresh = async () => {
-    const res = await fetch("/api/learning");
+    const pid = getActiveProjectId();
+    const res = await fetch(
+      pid ? `/api/learning?projectId=${encodeURIComponent(pid)}` : "/api/learning"
+    );
     if (res.ok) {
       setState(await res.json());
     }
@@ -36,14 +40,22 @@ export default function LearningPage() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/learning")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data) setState(data);
-      })
-      .catch(() => {});
+    const load = () => {
+      const pid = getActiveProjectId();
+      fetch(
+        pid ? `/api/learning?projectId=${encodeURIComponent(pid)}` : "/api/learning"
+      )
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!cancelled && data) setState(data);
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener(ACTIVE_PROJECT_EVENT, load);
     return () => {
       cancelled = true;
+      window.removeEventListener(ACTIVE_PROJECT_EVENT, load);
     };
   }, []);
 

@@ -193,11 +193,12 @@ export function recordMobileAttributionEvent(
     }
   }
 
-  // Backfill clickCode / flowId / postId / contactId from smart link or claimed profileId
+  // Backfill clickCode / flowId / postId / contactId / projectId from smart link or claimed profileId
   let clickCode = normalized.clickCode;
   let flowId = normalized.flowId;
   let postId = normalized.postId;
   let contactId = normalized.contactId;
+  let projectId: string | null = null;
 
   if ((!clickCode || !flowId || !contactId || !postId) && normalized.profileId) {
     const claimed = db
@@ -214,7 +215,7 @@ export function recordMobileAttributionEvent(
     }
   }
 
-  if (clickCode && (!flowId || !contactId || !postId)) {
+  if (clickCode && (!flowId || !contactId || !postId || !projectId)) {
     const link = db
       .select()
       .from(smartLinks)
@@ -224,6 +225,7 @@ export function recordMobileAttributionEvent(
       flowId = flowId || link.flowId;
       postId = postId || link.postId;
       contactId = contactId || link.contactId;
+      projectId = projectId || link.projectId;
     }
   }
 
@@ -239,6 +241,7 @@ export function recordMobileAttributionEvent(
         flowId,
         postId,
         contactId,
+        projectId,
         provider: normalized.provider,
         eventType: normalized.eventType,
         platform: normalized.platform,
@@ -282,6 +285,7 @@ export function recordMobileAttributionEvent(
         distillPlaybookWinFromConversion({
           contactId,
           flowId,
+          projectId,
           revenueCents: normalized.revenueCents,
         });
       } catch {

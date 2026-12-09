@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import {
+  attributionEvents,
   contacts,
   executionLogs,
   flows,
@@ -128,6 +129,7 @@ function wrapTrackedButtons(
     flowId: string;
     postId?: string;
     contactId: string;
+    projectId?: string | null;
     channel?: string;
     variant?: "A" | "B";
     androidUrl?: string;
@@ -157,6 +159,7 @@ function wrapTrackedButtons(
             flowId: opts.flowId,
             postId: opts.postId ?? template.postId ?? null,
             contactId: opts.contactId,
+            projectId: opts.projectId ?? template.projectId ?? null,
             channel: template.channel || channel,
             variant: opts.variant ?? null,
             label: template.label || btn.label,
@@ -185,6 +188,7 @@ function wrapTrackedButtons(
         flowId: opts.flowId,
         postId: opts.postId ?? null,
         contactId: opts.contactId,
+        projectId: opts.projectId ?? null,
         channel,
         variant: opts.variant ?? null,
         label: btn.label,
@@ -641,7 +645,25 @@ export function runSimulation(input: SimulateInput): SimulationResult {
       }
     } else if (node.type === "condition") {
       const data = node.data as ConditionNodeData;
-      const passed = evaluateCondition(data, contact, input.text);
+      const clickedLink =
+        data.field === "clicked_link"
+          ? Boolean(
+              db
+                .select({ id: attributionEvents.id })
+                .from(attributionEvents)
+                .where(
+                  and(
+                    eq(attributionEvents.contactId, contact.id),
+                    eq(attributionEvents.flowId, targetFlow.id),
+                    eq(attributionEvents.eventType, "click")
+                  )
+                )
+                .get()
+            )
+          : undefined;
+      const passed = evaluateCondition(data, contact, input.text, {
+        clickedLink,
+      });
       const handle = passed ? "true" : "false";
       nextEdge = targetFlow.edges.find(
         (e) => e.source === node.id && e.sourceHandle === handle
@@ -737,6 +759,7 @@ export function runSimulation(input: SimulateInput): SimulationResult {
         flowId: targetFlow.id,
         postId: input.postId,
         contactId: contact.id,
+        projectId: targetFlow.projectId ?? null,
         channel: contact.channel,
         variant: abVariant,
         publicBaseUrl: input.publicBaseUrl,
@@ -786,6 +809,7 @@ export function runSimulation(input: SimulateInput): SimulationResult {
         flowId: targetFlow.id,
         postId: input.postId,
         contactId: contact.id,
+        projectId: targetFlow.projectId ?? null,
         channel: contact.channel,
         variant: abVariant,
         androidUrl: typeof data.androidUrl === "string" ? data.androidUrl : undefined,
@@ -954,11 +978,17 @@ export async function runFlowExecution(
     .map(serializeMessage);
 
   const inboundSignals = classifyMessageSignals(input.text);
-  const allMemories = db
+  const rawMemories = db
     .select()
     .from(playbookMemories)
     .orderBy(desc(playbookMemories.revenueCents))
     .all();
+  const projectScoped = flow.projectId
+    ? rawMemories.filter(
+        (m) => m.projectId === flow.projectId || m.projectId === null
+      )
+    : rawMemories;
+  const allMemories = projectScoped.length > 0 ? projectScoped : rawMemories;
 
   const playbookContext = formatPlaybookContext(allMemories, inboundSignals);
 
@@ -1134,7 +1164,25 @@ export async function resumeScheduledJob(jobId: string): Promise<{
         }
       } else if (node.type === "condition") {
         const data = node.data as ConditionNodeData;
-        const passed = evaluateCondition(data, contact, job.triggerText);
+        const clickedLink =
+          data.field === "clicked_link"
+            ? Boolean(
+                db
+                  .select({ id: attributionEvents.id })
+                  .from(attributionEvents)
+                  .where(
+                    and(
+                      eq(attributionEvents.contactId, contact.id),
+                      eq(attributionEvents.flowId, flow.id),
+                      eq(attributionEvents.eventType, "click")
+                    )
+                  )
+                  .get()
+              )
+            : undefined;
+        const passed = evaluateCondition(data, contact, job.triggerText, {
+          clickedLink,
+        });
         nextEdge = flow.edges.find(
           (e) => e.source === node.id && e.sourceHandle === (passed ? "true" : "false")
         );

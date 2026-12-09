@@ -1,4 +1,7 @@
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { db } from "@/db";
+import { igAccounts } from "@/db/schema";
 import {
   deleteInstagramAccount,
   listInstagramAccounts,
@@ -20,6 +23,7 @@ export async function GET() {
     name: a.name,
     status: a.status,
     maskedToken: mask(a.accessToken),
+    projectId: a.projectId ?? null,
     tokenExpiresAt: a.tokenExpiresAt ?? null,
     tokenDaysLeft: a.tokenExpiresAt
       ? Math.max(
@@ -58,7 +62,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  let body: { id?: string };
+  let body: { id?: string; projectId?: string | null; action?: string };
   try {
     body = await request.json();
   } catch {
@@ -67,6 +71,14 @@ export async function PATCH(request: Request) {
   const id = String(body.id || "").trim();
   if (!id) {
     return NextResponse.json({ error: "id is required" }, { status: 400 });
+  }
+  if (body.projectId !== undefined && body.action !== "refresh") {
+    const nextProj = body.projectId ? String(body.projectId).trim() || null : null;
+    db.update(igAccounts)
+      .set({ projectId: nextProj, updatedAt: new Date().toISOString() })
+      .where(eq(igAccounts.id, id))
+      .run();
+    return NextResponse.json({ ok: true, id, projectId: nextProj });
   }
   const res = await refreshInstagramAccountToken(id);
   return NextResponse.json(res, { status: res.ok ? 200 : 400 });

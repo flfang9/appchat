@@ -14,6 +14,7 @@ export function serializeFlow(row: {
   description: string;
   channel: string;
   accountId?: string | null;
+  projectId?: string | null;
   status: string;
   nodesJson: string;
   edgesJson: string;
@@ -28,6 +29,7 @@ export function serializeFlow(row: {
     description: row.description,
     channel: row.channel as ChannelType,
     accountId: row.accountId ?? null,
+    projectId: row.projectId ?? null,
     status: row.status as "active" | "draft",
     nodes: JSON.parse(row.nodesJson) as FlowNode[],
     edges: JSON.parse(row.edgesJson) as FlowEdge[],
