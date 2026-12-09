@@ -385,15 +385,35 @@ export function runSimulation(input: SimulateInput): SimulationResult {
     for (const flow of candidates) {
       for (const n of flow.nodes) {
         if (n.type !== "trigger") continue;
-        const m = matchesTrigger(n.data as TriggerNodeData, triggerType, input.text);
+        const m = matchesTrigger(
+          n.data as TriggerNodeData,
+          triggerType,
+          input.text,
+          input.postId
+        );
         if (m.matched) {
-          targetFlow = flow;
-          startNode = n;
-          matchedViaFuzzy = Boolean(m.viaFuzzy);
-          break;
+          if (m.exactPostMatch) {
+            targetFlow = flow;
+            startNode = n;
+            matchedViaFuzzy = Boolean(m.viaFuzzy);
+            break;
+          }
+          if (!targetFlow) {
+            targetFlow = flow;
+            startNode = n;
+            matchedViaFuzzy = Boolean(m.viaFuzzy);
+          }
         }
       }
-      if (targetFlow) break;
+      if (
+        targetFlow &&
+        startNode &&
+        typeof (startNode.data as TriggerNodeData).postId === "string" &&
+        (startNode.data as TriggerNodeData).postId !== "" &&
+        String((startNode.data as TriggerNodeData).postId).toLowerCase() !== "any"
+      ) {
+        break;
+      }
     }
   }
 
