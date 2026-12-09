@@ -37,9 +37,14 @@ rl.on("line", async (line) => {
   }
 
   try {
+    const headers = { "Content-Type": "application/json" };
+    const apiKey = (process.env.APPCHAT_API_KEY || "").trim();
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
     const res = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(msg),
     });
     const data = await res.json();

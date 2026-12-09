@@ -479,6 +479,24 @@ test("direct-link fingerprint matching claims once and Adapty webhook dedupes & 
   assert.equal(allEvents.length, 3); // 1 install + 1 purchase + 1 refund
   const netCents = allEvents.reduce((s, e) => s + e.revenueCents, 0);
   assert.equal(netCents, 0);
+
+  // Renewal webhook with ONLY profile_id (no custom_attributes) still attributes via claimedProfileId
+  const renewalRes = server.recordMobileAttributionEvent({
+    event_id: "adapty_tx_103",
+    event_type: "subscription_renewed",
+    profile_id: "adapty_user_1",
+    event_properties: {
+      store: "app_store",
+      price_usd: 29.99,
+      currency: "USD",
+      vendor_product_id: "annual_2999",
+    },
+  });
+  assert.equal(renewalRes.eventType, "purchase");
+  assert.equal(renewalRes.flowId, flowId);
+  assert.equal(renewalRes.postId, "reel-test-1");
+  assert.equal(renewalRes.contactId, contactId);
+  assert.equal(renewalRes.revenueCents, 2999);
 });
 
 test("formatCurrency formats positive and negative cents cleanly", () => {

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { attributionEvents, smartLinks } from "@/db/schema";
@@ -33,7 +33,7 @@ export async function GET(
   const now = new Date().toISOString();
 
   db.update(smartLinks)
-    .set({ clicks: link.clicks + 1 })
+    .set({ clicks: sql`${smartLinks.clicks} + 1` })
     .where(eq(smartLinks.code, code))
     .run();
 
@@ -76,7 +76,23 @@ export async function GET(
     flowId: link.flowId,
     postId: link.postId,
     contactId: link.contactId,
+    channel: link.channel,
   });
+
+  try {
+    const parsed = new URL(destination);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return NextResponse.json(
+        { error: "Invalid destination URL protocol" },
+        { status: 400 }
+      );
+    }
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid destination URL" },
+      { status: 400 }
+    );
+  }
 
   return NextResponse.redirect(destination, 302);
 }

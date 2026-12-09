@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { runSimulation } from "@/lib/engine";
+import { resolvePublicBaseUrl } from "@/lib/attribution";
+import { runFlowExecution } from "@/lib/engine";
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { contactId, eventType, text, flowId, buttonId } = body;
+    const { contactId, eventType, text, flowId, postId, buttonId } = body;
 
     if (!contactId || !eventType || !text) {
       return NextResponse.json(
@@ -13,12 +14,19 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = runSimulation({
+    const publicBaseUrl = resolvePublicBaseUrl(
+      request,
+      process.env.APP_PUBLIC_URL
+    );
+
+    const result = await runFlowExecution({
       contactId,
       eventType,
       text,
       flowId,
+      postId,
       buttonId,
+      publicBaseUrl,
     });
 
     return NextResponse.json(result);

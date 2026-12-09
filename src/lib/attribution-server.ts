@@ -13,6 +13,8 @@ import {
   type MobilePlatform,
   type NormalizedMobileWebhook,
 } from "./attribution.ts";
+import { dispatchAgentWebhook } from "./intelligence.ts";
+import { distillPlaybookWinFromConversion } from "./learning-server.ts";
 
 const EVENT_TAG_MAP: Record<string, string> = {
   install: "app-installed",
@@ -143,7 +145,8 @@ export function applyContactAttributionUpdate(params: {
 }
 
 export function recordMobileAttributionEvent(
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  opts?: { suppressWebhook?: boolean }
 ): RecordMobileEventResult {
   const normalized = normalizeMobileWebhook(body);
 
@@ -190,16 +193,32 @@ export function recordMobileAttributionEvent(
     }
   }
 
-  // Backfill flowId / postId / contactId from smart link if clickCode provided
+  // Backfill clickCode / flowId / postId / contactId from smart link or claimed profileId
+  let clickCode = normalized.clickCode;
   let flowId = normalized.flowId;
   let postId = normalized.postId;
   let contactId = normalized.contactId;
 
-  if (normalized.clickCode && (!flowId || !contactId || !postId)) {
+  if ((!clickCode || !flowId || !contactId || !postId) && normalized.profileId) {
+    const claimed = db
+      .select()
+      .from(clickFingerprints)
+      .where(eq(clickFingerprints.claimedProfileId, normalized.profileId))
+      .orderBy(desc(clickFingerprints.claimedAt))
+      .get();
+    if (claimed) {
+      clickCode = clickCode || claimed.clickCode;
+      flowId = flowId || claimed.flowId;
+      postId = postId || claimed.postId;
+      contactId = contactId || claimed.contactId;
+    }
+  }
+
+  if (clickCode && (!flowId || !contactId || !postId)) {
     const link = db
       .select()
       .from(smartLinks)
-      .where(eq(smartLinks.code, normalized.clickCode))
+      .where(eq(smartLinks.code, clickCode))
       .get();
     if (link) {
       flowId = flowId || link.flowId;
@@ -216,7 +235,7 @@ export function recordMobileAttributionEvent(
       .values({
         id,
         externalEventId: normalized.externalEventId,
-        clickCode: normalized.clickCode,
+        clickCode,
         flowId,
         postId,
         contactId,
@@ -255,6 +274,40 @@ export function recordMobileAttributionEvent(
       platform: normalized.platform,
       revenueCents: normalized.revenueCents,
       now,
+    });
+
+    // Self-recursive learning: automatically distill winning DM copy on paid conversion
+    if (normalized.eventType === "purchase") {
+      try {
+        distillPlaybookWinFromConversion({
+          contactId,
+          flowId,
+          revenueCents: normalized.revenueCents,
+        });
+      } catch {
+        // Never fail revenue ingestion if distillation hits an edge case
+      }
+    }
+  }
+
+  if (
+    !opts?.suppressWebhook &&
+    (normalized.eventType === "trial_started" ||
+      normalized.eventType === "purchase" ||
+      normalized.eventType === "refund")
+  ) {
+    dispatchAgentWebhook({
+      event: `attribution.${normalized.eventType}`,
+      provider: normalized.provider,
+      platform: normalized.platform,
+      revenueCents: normalized.revenueCents,
+      currency: normalized.currency,
+      productId: normalized.productId,
+      clickCode,
+      flowId,
+      postId,
+      contactId,
+      timestamp: now,
     });
   }
 

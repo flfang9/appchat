@@ -34,11 +34,13 @@ yarn-error.log*
 .env*
 !.env.example
 
-# local sqlite database & secrets
+# local sqlite database, browser logs & secrets
 /data/
+/.gstack/
 *.db
 *.db-wal
 *.db-shm
+*.log
 
 # vercel
 .vercel

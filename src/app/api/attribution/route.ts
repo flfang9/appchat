@@ -1,15 +1,20 @@
 import crypto from "node:crypto";
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import {
   attributionEvents,
+  clickFingerprints,
   contacts,
   flows,
+  messages,
+  playbookMemories,
   smartLinks,
 } from "@/db/schema";
 import {
+  claimClickAttribution,
   getConfiguredMobileWebhookSecret,
+  recordClickFingerprint,
   recordMobileAttributionEvent,
 } from "@/lib/attribution-server";
 
@@ -171,6 +176,168 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  if (body.action === "self_test") {
+    const suffix = crypto.randomUUID().slice(0, 6);
+    const now = new Date().toISOString();
+    const testContactId = `contact-selftest-${suffix}`;
+    const testLinkCode = `fc_test_${suffix}`;
+    const testProfileId = `adapty_selftest_${suffix}`;
+    const testIp = `198.51.100.${Math.floor(Math.random() * 200) + 10}`;
+    const steps: Array<{ step: string; ok: boolean; detail: string }> = [];
+
+    try {
+      db.insert(contacts)
+        .values({
+          id: testContactId,
+          externalId: null,
+          firstName: "SelfTest",
+          lastName: "User",
+          username: `@selftest_${suffix}`,
+          avatarColor: "from-emerald-500 to-teal-600",
+          channel: "instagram",
+          tagsJson: "[]",
+          customFieldsJson: "{}",
+          subscribed: 1,
+          lastActiveAt: now,
+          createdAt: now,
+        })
+        .run();
+
+      db.insert(messages)
+        .values([
+          {
+            id: `msg-st-u-${suffix}`,
+            contactId: testContactId,
+            flowId: null,
+            sender: "user",
+            channel: "instagram",
+            eventType: "dm",
+            content: "How much is the annual subscription?",
+            buttonsJson: "[]",
+            createdAt: new Date(Date.now() - 2000).toISOString(),
+          },
+          {
+            id: `msg-st-b-${suffix}`,
+            contactId: testContactId,
+            flowId: null,
+            sender: "bot",
+            channel: "instagram",
+            eventType: "dm",
+            content: `Self-test converting reply (${suffix}): 7-day free trial included!`,
+            buttonsJson: "[]",
+            createdAt: new Date(Date.now() - 1000).toISOString(),
+          },
+        ])
+        .run();
+
+      db.insert(smartLinks)
+        .values({
+          code: testLinkCode,
+          flowId: null,
+          postId: `reel_selftest_${suffix}`,
+          contactId: testContactId,
+          channel: "instagram",
+          label: "Self-Test Smart Link",
+          iosUrl: "https://apps.apple.com/app/id000000000",
+          androidUrl: "",
+          fallbackUrl: "https://apps.apple.com/app/id000000000",
+          clicks: 1,
+          createdAt: now,
+        })
+        .run();
+      steps.push({
+        step: "Smart Link Minted",
+        ok: true,
+        detail: `/l/${testLinkCode}`,
+      });
+
+      const fpId = recordClickFingerprint({
+        clickCode: testLinkCode,
+        flowId: null,
+        postId: `reel_selftest_${suffix}`,
+        contactId: testContactId,
+        ip: testIp,
+        platform: "ios",
+        osMajor: "18",
+      });
+      steps.push({
+        step: "Click Fingerprint Recorded",
+        ok: Boolean(fpId),
+        detail: "IP hash + iOS 18 window stored",
+      });
+
+      const matchRes = claimClickAttribution({
+        ip: testIp,
+        platform: "ios",
+        osMajor: "18",
+        profileId: testProfileId,
+      });
+      steps.push({
+        step: "Deferred /api/attribution/match",
+        ok: matchRes.matched && matchRes.clickCode === testLinkCode,
+        detail: matchRes.matched
+          ? `Matched (${matchRes.matchMethod}) → bound ${testProfileId}`
+          : "Match failed",
+      });
+
+      // Fire Adapty purchase webhook with ONLY profile_id (no custom_attributes)
+      const purchaseRes = recordMobileAttributionEvent(
+        {
+          event_id: `adapty_st_${suffix}`,
+          event_type: "subscription_initial_purchase",
+          profile_id: testProfileId,
+          event_properties: {
+            store: "app_store",
+            price_usd: 29.99,
+            currency: "USD",
+            vendor_product_id: "annual_2999",
+          },
+        },
+        { suppressWebhook: true }
+      );
+      steps.push({
+        step: "Adapty Webhook + profileId Bridge",
+        ok:
+          purchaseRes.eventType === "purchase" &&
+          purchaseRes.contactId === testContactId &&
+          purchaseRes.revenueCents === 2999,
+        detail: `Attributed $29.99 → ${purchaseRes.contactId}`,
+      });
+
+      const mem = db
+        .select()
+        .from(playbookMemories)
+        .where(eq(playbookMemories.sourceContactId, testContactId))
+        .get();
+      steps.push({
+        step: "Auto-Distill Playbook Memory",
+        ok: Boolean(mem && mem.revenueCents === 2999),
+        detail: mem
+          ? `Saved signal "${mem.signal}" ($29.99)`
+          : "No memory distilled",
+      });
+
+      return NextResponse.json({
+        ok: steps.every((s) => s.ok),
+        steps,
+      });
+    } finally {
+      // Clean up temporary self-test records so workspace metrics stay clean
+      db.delete(playbookMemories)
+        .where(eq(playbookMemories.sourceContactId, testContactId))
+        .run();
+      db.delete(attributionEvents)
+        .where(eq(attributionEvents.contactId, testContactId))
+        .run();
+      db.delete(clickFingerprints)
+        .where(eq(clickFingerprints.clickCode, testLinkCode))
+        .run();
+      db.delete(smartLinks).where(eq(smartLinks.code, testLinkCode)).run();
+      db.delete(messages).where(eq(messages.contactId, testContactId)).run();
+      db.delete(contacts).where(eq(contacts.id, testContactId)).run();
+    }
+  }
+
   if (body.action === "simulate_webhook") {
     const result = recordMobileAttributionEvent(body);
     return NextResponse.json(result, {
@@ -181,10 +348,31 @@ export async function POST(request: Request) {
   const iosUrl = String(body.iosUrl || "").trim();
   const androidUrl = String(body.androidUrl || "").trim();
   const fallbackUrl = String(body.fallbackUrl || iosUrl || "").trim();
+  const channel = body.channel === "tiktok" ? "tiktok" : "instagram";
+
+  const isValidHttpUrl = (raw: string) => {
+    if (!raw) return true;
+    try {
+      const u = new URL(raw);
+      return u.protocol === "https:" || u.protocol === "http:";
+    } catch {
+      return false;
+    }
+  };
 
   if (!iosUrl && !fallbackUrl) {
     return NextResponse.json(
       { error: "At least an iOS App Store URL or Fallback URL is required" },
+      { status: 400 }
+    );
+  }
+  if (
+    !isValidHttpUrl(iosUrl) ||
+    !isValidHttpUrl(androidUrl) ||
+    !isValidHttpUrl(fallbackUrl)
+  ) {
+    return NextResponse.json(
+      { error: "Smart link URLs must be valid http:// or https:// URLs" },
       { status: 400 }
     );
   }
@@ -195,6 +383,7 @@ export async function POST(request: Request) {
     code,
     flowId: body.flowId ? String(body.flowId) : null,
     contactId: body.contactId ? String(body.contactId) : null,
+    channel,
     label: String(body.label || "App Deep Link").trim(),
     iosUrl: iosUrl || fallbackUrl,
     androidUrl,

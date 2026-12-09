@@ -138,6 +138,7 @@ export interface NormalizedMobileWebhook {
   eventType: AttributionEventType;
   rawEventType: string;
   externalEventId: string | null;
+  profileId: string | null;
   platform: MobilePlatform;
   revenueCents: number;
   currency: string;
@@ -247,6 +248,9 @@ export function normalizeMobileWebhook(
       rawEventType: rawType || "UNKNOWN",
       externalEventId:
         pickString(rcEvent.id) || pickString(rcEvent.transaction_id),
+      profileId:
+        pickString(rcEvent.app_user_id) ||
+        pickString(rcEvent.original_app_user_id),
       platform,
       revenueCents,
       currency: String(rcEvent.currency || "USD"),
@@ -315,6 +319,11 @@ export function normalizeMobileWebhook(
         pickString(body.event_id) ||
         pickString(props.transaction_id) ||
         pickString(body.id),
+      profileId:
+        pickString(body.profile_id) ||
+        pickString(profile?.profile_id) ||
+        pickString(body.customer_user_id) ||
+        pickString(profile?.customer_user_id),
       platform,
       revenueCents,
       currency: String(props.currency || "USD"),
@@ -385,6 +394,10 @@ export function normalizeMobileWebhook(
         pickString(swData.id) ||
         pickString(swData.transactionId) ||
         pickString(swData.transaction_id),
+      profileId:
+        pickString(swData.appUserId) ||
+        pickString(swData.originalAppUserId) ||
+        pickString(swData.userId),
       platform,
       revenueCents,
       currency: String(swData.currencyCode || swData.currency || "USD"),
@@ -448,6 +461,7 @@ export function normalizeMobileWebhook(
     eventType,
     rawEventType: rawType,
     externalEventId: pickString(body.externalEventId ?? body.eventId),
+    profileId: pickString(body.profileId ?? body.profile_id),
     platform,
     revenueCents,
     currency: String(body.currency || "USD"),

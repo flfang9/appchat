@@ -1,6 +1,6 @@
-import type { ContactRecord, MessageRecord } from "./types";
-import type { PostContext } from "./post-automation";
-import { interpolate } from "./rules";
+import type { ContactRecord, MessageRecord } from "./types.ts";
+import type { PostContext } from "./post-automation.ts";
+import { interpolate } from "./rules.ts";
 
 export interface DynamicReplyInput {
   contact: ContactRecord;

@@ -30,6 +30,7 @@ export interface TriggerNodeData {
   matchMode: "contains" | "exact" | "any";
   fuzzyMatch?: boolean;
   cooldownHours?: number;
+  postId?: string;
   postCaption?: string;
   publicReply?: string;
   publicReplies?: string[];
@@ -41,6 +42,7 @@ export interface MessageNodeData {
   text: string;
   buttons: MessageButton[];
   imageUrl?: string;
+  androidUrl?: string;
   [key: string]: unknown;
 }
 
@@ -118,6 +120,7 @@ export interface FlowRecord {
   name: string;
   description: string;
   channel: ChannelType;
+  accountId?: string | null;
   status: "active" | "draft";
   nodes: FlowNode[];
   edges: FlowEdge[];
@@ -167,6 +170,7 @@ export interface ExecutionStepTrace {
   nodeType: FlowNodeType;
   label: string;
   detail: string;
+  messageId?: string;
 }
 
 export interface SimulationResult {
@@ -177,4 +181,6 @@ export interface SimulationResult {
   trace: ExecutionStepTrace[];
   updatedContact: ContactRecord;
   skippedByCooldown?: boolean;
+  scheduledJobId?: string;
+  variant?: "A" | "B";
 }

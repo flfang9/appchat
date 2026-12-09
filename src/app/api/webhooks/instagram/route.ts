@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { webhookEvents } from "@/db/schema";
-import { runSimulation } from "@/lib/engine";
+import { runFlowExecution } from "@/lib/engine";
 import {
   getInstagramConfig,
   replyToInstagramComment,
@@ -12,6 +12,7 @@ import {
   verifyMetaSignature,
 } from "@/lib/instagram";
 import { resolvePublicBaseUrl } from "@/lib/attribution";
+import { isWorkspaceAuthEnabled } from "@/lib/auth";
 import { computeHumanJitterMs } from "@/lib/safety";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -43,6 +44,12 @@ export async function POST(request: Request) {
   const rawBody = await request.text();
   const signature = request.headers.get("x-hub-signature-256");
   const cfg = getInstagramConfig();
+  if (!cfg.appSecret && isWorkspaceAuthEnabled()) {
+    return NextResponse.json(
+      { error: "INSTAGRAM_APP_SECRET is not configured" },
+      { status: 503 }
+    );
+  }
 
   if (!verifyMetaSignature(rawBody, signature, cfg.appSecret)) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
@@ -118,13 +125,19 @@ export async function POST(request: Request) {
       if (!text) continue;
 
       try {
-        const contact = await upsertInstagramContact(senderId);
-        const sim = runSimulation({
+        const contact = await upsertInstagramContact(
+          senderId,
+          undefined,
+          entryCreds.accountId
+        );
+        const sim = await runFlowExecution({
           contactId: contact.id,
           eventType,
           text,
           buttonId,
           publicBaseUrl,
+          accountId: entryCreds.accountId,
+          scheduleDelays: true,
         });
 
         const botMessages = sim.messages.filter((m) => m.sender === "bot");
@@ -194,14 +207,17 @@ export async function POST(request: Request) {
       try {
         const contact = await upsertInstagramContact(
           senderId,
-          val?.from?.username
+          val?.from?.username,
+          entryCreds.accountId
         );
-        const sim = runSimulation({
+        const sim = await runFlowExecution({
           contactId: contact.id,
           eventType: "comment",
           text,
           postId: val?.media?.id,
           publicBaseUrl,
+          accountId: entryCreds.accountId,
+          scheduleDelays: true,
         });
 
         const botMessages = sim.messages.filter((m) => m.sender === "bot");

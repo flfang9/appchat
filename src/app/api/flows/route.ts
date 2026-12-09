@@ -63,6 +63,7 @@ export async function POST(request: Request) {
     name: body.name || "Untitled Automation",
     description: body.description || "Custom DM automation flow",
     channel: body.channel || "instagram",
+    accountId: body.accountId ? String(body.accountId).trim() || null : null,
     status: body.status || "draft",
     nodesJson: JSON.stringify(defaultNodes),
     edgesJson: JSON.stringify(defaultEdges),

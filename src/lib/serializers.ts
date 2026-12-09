@@ -6,13 +6,14 @@ import type {
   FlowRecord,
   MessageButton,
   MessageRecord,
-} from "./types";
+} from "./types.ts";
 
 export function serializeFlow(row: {
   id: string;
   name: string;
   description: string;
   channel: string;
+  accountId?: string | null;
   status: string;
   nodesJson: string;
   edgesJson: string;
@@ -26,6 +27,7 @@ export function serializeFlow(row: {
     name: row.name,
     description: row.description,
     channel: row.channel as ChannelType,
+    accountId: row.accountId ?? null,
     status: row.status as "active" | "draft",
     nodes: JSON.parse(row.nodesJson) as FlowNode[],
     edges: JSON.parse(row.edgesJson) as FlowEdge[],

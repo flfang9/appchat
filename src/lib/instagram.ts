@@ -30,7 +30,10 @@ export function getInstagramConfig(): InstagramConfig {
     accountId:
       map.get("ig_account_id") || process.env.INSTAGRAM_ACCOUNT_ID || "me",
     appSecret:
-      map.get("ig_app_secret") || process.env.INSTAGRAM_APP_SECRET || "",
+      map.get("ig_app_secret") ||
+      process.env.INSTAGRAM_APP_SECRET ||
+      process.env.META_APP_SECRET ||
+      "",
     verifyToken:
       map.get("ig_verify_token") ||
       process.env.INSTAGRAM_VERIFY_TOKEN ||
@@ -162,7 +165,8 @@ export async function fetchInstagramProfile(igUserId: string): Promise<{
 
 export async function upsertInstagramContact(
   igUserId: string,
-  fallbackUsername?: string
+  fallbackUsername?: string,
+  accountId?: string
 ): Promise<ContactRecord> {
   const existing = db
     .select()
@@ -171,7 +175,16 @@ export async function upsertInstagramContact(
     .get();
 
   if (existing) {
-    return serializeContact(existing);
+    const serialized = serializeContact(existing);
+    if (accountId && serialized.customFields.ig_account_id !== accountId) {
+      const nextFields = { ...serialized.customFields, ig_account_id: accountId };
+      db.update(contacts)
+        .set({ customFieldsJson: JSON.stringify(nextFields) })
+        .where(eq(contacts.id, existing.id))
+        .run();
+      serialized.customFields = nextFields;
+    }
+    return serialized;
   }
 
   const profile = await fetchInstagramProfile(igUserId);
@@ -203,7 +216,10 @@ export async function upsertInstagramContact(
     avatarColor: colors[Math.floor(Math.random() * colors.length)],
     channel: "instagram",
     tagsJson: JSON.stringify(["instagram"]),
-    customFieldsJson: JSON.stringify({ ig_user_id: igUserId }),
+    customFieldsJson: JSON.stringify({
+      ig_user_id: igUserId,
+      ...(accountId ? { ig_account_id: accountId } : {}),
+    }),
     subscribed: 1,
     lastActiveAt: now,
     createdAt: now,
@@ -218,6 +234,7 @@ export interface ConnectedIgAccount {
   username: string;
   name: string;
   accessToken: string;
+  tokenExpiresAt?: string | null;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -271,6 +288,65 @@ export function upsertInstagramAccount(acc: {
 
 export function deleteInstagramAccount(id: string) {
   db.delete(igAccounts).where(eq(igAccounts.id, id)).run();
+}
+
+export async function refreshInstagramAccountToken(id: string): Promise<{
+  ok: boolean;
+  tokenExpiresAt?: string | null;
+  error?: string;
+}> {
+  const row = db
+    .select()
+    .from(igAccounts)
+    .where(eq(igAccounts.id, id))
+    .get();
+  if (!row || !row.accessToken) {
+    return { ok: false, error: "Account or access token not found" };
+  }
+  if (!row.accessToken.startsWith("IG")) {
+    return {
+      ok: false,
+      error: "Only Instagram Login (IGAA...) long-lived tokens support ig_refresh_token",
+    };
+  }
+  try {
+    const res = await fetch(
+      `https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(
+        row.accessToken
+      )}`
+    );
+    const json = (await res.json()) as {
+      access_token?: string;
+      expires_in?: number;
+      error?: { message?: string };
+    };
+    if (!res.ok || !json.access_token) {
+      return {
+        ok: false,
+        error: json.error?.message || `Meta returned ${res.status}`,
+      };
+    }
+    const now = new Date().toISOString();
+    const tokenExpiresAt =
+      typeof json.expires_in === "number" && json.expires_in > 0
+        ? new Date(Date.now() + json.expires_in * 1000).toISOString()
+        : null;
+    db.update(igAccounts)
+      .set({
+        accessToken: json.access_token,
+        tokenExpiresAt,
+        status: "connected",
+        updatedAt: now,
+      })
+      .where(eq(igAccounts.id, id))
+      .run();
+    return { ok: true, tokenExpiresAt };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Failed to refresh token",
+    };
+  }
 }
 
 export function resolveInstagramCredentials(accountId?: string): {

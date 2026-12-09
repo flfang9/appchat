@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { webhookEvents } from "@/db/schema";
 import { resolvePublicBaseUrl } from "@/lib/attribution";
-import { runSimulation } from "@/lib/engine";
+import { isWorkspaceAuthEnabled } from "@/lib/auth";
+import { runFlowExecution } from "@/lib/engine";
 import {
   getTikTokConfig,
   replyToTikTokComment,
@@ -28,6 +29,12 @@ export async function POST(request: Request) {
   const rawBody = await request.text();
   const signature = request.headers.get("tiktok-signature");
   const cfg = getTikTokConfig();
+  if (!cfg.clientSecret && isWorkspaceAuthEnabled()) {
+    return NextResponse.json(
+      { error: "TIKTOK_CLIENT_SECRET is not configured" },
+      { status: 503 }
+    );
+  }
 
   if (!verifyTikTokSignature(rawBody, signature, cfg.clientSecret)) {
     return NextResponse.json(
@@ -48,10 +55,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const content: Record<string, unknown> =
-    typeof body.content === "string"
-      ? JSON.parse(body.content)
-      : body.content || {};
+  let content: Record<string, unknown> = {};
+  if (typeof body.content === "string") {
+    try {
+      content = JSON.parse(body.content) as Record<string, unknown>;
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid TikTok content JSON" },
+        { status: 400 }
+      );
+    }
+  } else if (body.content && typeof body.content === "object") {
+    content = body.content;
+  }
 
   const eventName = body.event || "";
   const now = new Date().toISOString();
@@ -77,12 +93,13 @@ export async function POST(request: Request) {
     }
 
     const contact = upsertTikTokContact(senderId, username);
-    const sim = runSimulation({
+    const sim = await runFlowExecution({
       contactId: contact.id,
       eventType: "tt_comment",
       text,
       postId: videoId || undefined,
       publicBaseUrl,
+      scheduleDelays: true,
     });
 
     const botMessages = sim.messages.filter((m) => m.sender === "bot");
@@ -151,11 +168,12 @@ export async function POST(request: Request) {
     }
 
     const contact = upsertTikTokContact(senderId, username);
-    const sim = runSimulation({
+    const sim = await runFlowExecution({
       contactId: contact.id,
       eventType: "tt_dm",
       text,
       publicBaseUrl,
+      scheduleDelays: true,
     });
 
     const botMessages = sim.messages.filter((m) => m.sender === "bot");

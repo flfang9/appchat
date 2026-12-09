@@ -59,22 +59,58 @@ export function levenshtein(a: string, b: string): number {
 export function matchesTrigger(
   triggerData: TriggerNodeData,
   eventType: TriggerType,
-  text: string
-): { matched: boolean; viaFuzzy?: boolean } {
+  text: string,
+  postId?: string
+): { matched: boolean; viaFuzzy?: boolean; exactPostMatch?: boolean } {
   if (triggerData.triggerType !== eventType) return { matched: false };
-  if (triggerData.matchMode === "any") return { matched: true };
+
+  // Enforce post-specific scoping on comment triggers
+  const configuredPostId =
+    typeof triggerData.postId === "string" ? triggerData.postId.trim() : "";
+  const hasSpecificPost =
+    configuredPostId !== "" && configuredPostId.toLowerCase() !== "any";
+
+  let exactPostMatch = false;
+  if (eventType === "ig_comment" || eventType === "tt_comment") {
+    if (hasSpecificPost) {
+      if (!postId || postId.trim() !== configuredPostId) {
+        return { matched: false };
+      }
+      exactPostMatch = true;
+    } else {
+      // Prevent pre-built "upcoming" post automations from firing on unrelated live posts
+      const postCtx = triggerData.postContext as { status?: string } | undefined;
+      if (postCtx?.status === "upcoming" && postId) {
+        return { matched: false };
+      }
+    }
+  }
+
+  const matchResult = (viaFuzzy?: boolean) => ({
+    matched: true,
+    ...(viaFuzzy ? { viaFuzzy: true } : {}),
+    ...(exactPostMatch ? { exactPostMatch: true } : {}),
+  });
+
+  if (triggerData.matchMode === "any") {
+    return matchResult();
+  }
 
   const normalized = text.trim().toLowerCase();
   const keywords = (triggerData.keywords || [])
     .map((k) => k.trim().toLowerCase())
     .filter(Boolean);
 
-  if (keywords.length === 0) return { matched: true };
+  if (keywords.length === 0) return matchResult();
 
   if (triggerData.matchMode === "exact") {
-    if (keywords.some((k) => normalized === k)) return { matched: true };
+    if (keywords.some((k) => normalized === k)) {
+      return matchResult();
+    }
   } else {
-    if (keywords.some((k) => normalized.includes(k))) return { matched: true };
+    if (keywords.some((k) => normalized.includes(k))) {
+      return matchResult();
+    }
   }
 
   if (triggerData.fuzzyMatch !== false) {
@@ -86,7 +122,7 @@ export function matchesTrigger(
       if (kw.length < 4) continue;
       for (const word of words) {
         if (levenshtein(word, kw) <= 1) {
-          return { matched: true, viaFuzzy: true };
+          return matchResult(true);
         }
       }
     }

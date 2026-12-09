@@ -1,8 +1,8 @@
 import { desc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { contacts, messages, settings } from "@/db/schema";
-import { serializeContact } from "./serializers";
-import type { ContactRecord } from "./types";
+import { db } from "../db/index.ts";
+import { contacts, messages, settings } from "../db/schema.ts";
+import { serializeContact } from "./serializers.ts";
+import type { ContactRecord } from "./types.ts";
 
 export interface SafetyPolicy {
   maxDmsPerHour: number;

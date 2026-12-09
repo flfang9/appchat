@@ -1,15 +1,15 @@
 import { asc, desc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { contacts, messages, settings } from "@/db/schema";
-import { serializeContact, serializeMessage } from "@/lib/serializers";
+import { db } from "../db/index.ts";
+import { contacts, messages, settings } from "../db/schema.ts";
+import { serializeContact, serializeMessage } from "./serializers.ts";
 import {
   classifyMessageSignals,
   computeMetaWindow,
   summarizeInboxIntelligence,
   type ThreadSummaryInput,
-} from "./intelligence-rules";
+} from "./intelligence-rules.ts";
 
-export * from "./intelligence-rules";
+export * from "./intelligence-rules.ts";
 
 export function getAgentWebhookUrl(): string {
   const row = db

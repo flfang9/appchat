@@ -33,6 +33,12 @@ export async function PATCH(
     name: body.name ?? existing.name,
     description: body.description ?? existing.description,
     channel: body.channel ?? existing.channel,
+    accountId:
+      body.accountId !== undefined
+        ? body.accountId
+          ? String(body.accountId).trim() || null
+          : null
+        : existing.accountId,
     status: body.status ?? existing.status,
     nodesJson: body.nodes ? JSON.stringify(body.nodes) : existing.nodesJson,
     edgesJson: body.edges ? JSON.stringify(body.edges) : existing.edgesJson,

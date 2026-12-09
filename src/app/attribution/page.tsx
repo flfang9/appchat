@@ -95,7 +95,28 @@ export default function AttributionPage() {
     "adapty"
   );
   const [simRunning, setSimRunning] = useState(false);
+  const [selfTesting, setSelfTesting] = useState(false);
+  const [selfTestResult, setSelfTestResult] = useState<{
+    ok: boolean;
+    steps: { step: string; ok: boolean; detail: string }[];
+  } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const runSelfTest = async () => {
+    setSelfTesting(true);
+    try {
+      const res = await fetch("/api/attribution", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "self_test" }),
+      });
+      if (res.ok) {
+        setSelfTestResult(await res.json());
+      }
+    } finally {
+      setSelfTesting(false);
+    }
+  };
 
   const refresh = async () => {
     const res = await fetch("/api/attribution");
@@ -218,11 +239,14 @@ export default function AttributionPage() {
   const swiftSnippets: Record<"adapty" | "revenuecat" | "superwall", string> = {
     adapty: `// Call once on first launch (Adapty + AppChat direct-link match)
 guard !UserDefaults.standard.bool(forKey: "appchat_matched") else { return }
+let profile = try? await Adapty.getProfile()
 var req = URLRequest(url: URL(string: "${matchApiUrl}")!)
 req.httpMethod = "POST"
 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 req.httpBody = try? JSONSerialization.data(withJSONObject: [
-  "platform": "ios", "osVersion": UIDevice.current.systemVersion
+  "platform": "ios",
+  "osVersion": UIDevice.current.systemVersion,
+  "profileId": profile?.profileId ?? ""
 ])
 if let (data, _) = try? await URLSession.shared.data(for: req),
    let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -241,7 +265,9 @@ var req = URLRequest(url: URL(string: "${matchApiUrl}")!)
 req.httpMethod = "POST"
 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 req.httpBody = try? JSONSerialization.data(withJSONObject: [
-  "platform": "ios", "osVersion": UIDevice.current.systemVersion
+  "platform": "ios",
+  "osVersion": UIDevice.current.systemVersion,
+  "profileId": Purchases.shared.appUserID
 ])
 if let (data, _) = try? await URLSession.shared.data(for: req),
    let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -260,7 +286,9 @@ var req = URLRequest(url: URL(string: "${matchApiUrl}")!)
 req.httpMethod = "POST"
 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 req.httpBody = try? JSONSerialization.data(withJSONObject: [
-  "platform": "ios", "osVersion": UIDevice.current.systemVersion
+  "platform": "ios",
+  "osVersion": UIDevice.current.systemVersion,
+  "profileId": Superwall.shared.userId
 ])
 if let (data, _) = try? await URLSession.shared.data(for: req),
    let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -313,6 +341,15 @@ if let (data, _) = try? await URLSession.shared.data(for: req),
             </span>
             <button
               type="button"
+              onClick={runSelfTest}
+              disabled={selfTesting}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-white disabled:opacity-50"
+            >
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+              {selfTesting ? "Verifying..." : "Verify Adapty E2E"}
+            </button>
+            <button
+              type="button"
               onClick={() => copy("wh", mobileWebhookUrl)}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-zinc-200 hover:border-zinc-300 text-xs font-medium text-zinc-700"
             >
@@ -325,6 +362,46 @@ if let (data, _) = try? await URLSession.shared.data(for: req),
             </button>
           </div>
         </div>
+
+        {selfTestResult && (
+          <div
+            className={`rounded-xl border p-4 text-xs ${
+              selfTestResult.ok
+                ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                : "border-rose-200 bg-rose-50/70 text-rose-950"
+            }`}
+          >
+            <div className="flex items-center justify-between font-semibold">
+              <span>
+                {selfTestResult.ok
+                  ? "End-to-End Adapty Attribution & Learning Pipeline Verified (cleanly rolled back test data)"
+                  : "Self-test detected a failure"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelfTestResult(null)}
+                className="text-[11px] underline opacity-70 hover:opacity-100"
+              >
+                Dismiss
+              </button>
+            </div>
+            <div className="mt-2.5 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
+              {selfTestResult.steps.map((st) => (
+                <div
+                  key={st.step}
+                  className="rounded-lg border border-black/5 bg-white/80 px-2.5 py-2"
+                >
+                  <div className="font-medium">
+                    {st.ok ? "✓" : "✗"} {st.step}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-500">
+                    {st.detail}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Cardless Editorial KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-zinc-200/80 py-6 divide-y sm:divide-y-0 sm:divide-x divide-zinc-200/80">

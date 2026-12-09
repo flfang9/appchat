@@ -1,0 +1,12 @@
+node_modules
+.next
+data
+.git
+.gstack
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+tsconfig.tsbuildinfo

@@ -180,3 +180,41 @@ test("verifyTikTokHmac validates tiktok-signature properly", () => {
   assert.equal(verifyTikTokHmac(body, `t=${ts},s=badhash`, secret), false);
   assert.equal(verifyTikTokHmac(body, null, secret), false);
 });
+
+test("matchesTrigger enforces post-specific postId scoping and blocks upcoming posts", () => {
+  const specificTrigger: TriggerNodeData = {
+    label: "Specific Reel",
+    triggerType: "ig_comment",
+    keywords: ["START"],
+    matchMode: "contains",
+    postId: "reel_123",
+  };
+
+  assert.deepEqual(
+    matchesTrigger(specificTrigger, "ig_comment", "START", "reel_123"),
+    { matched: true, exactPostMatch: true }
+  );
+  assert.deepEqual(
+    matchesTrigger(specificTrigger, "ig_comment", "START", "reel_999"),
+    { matched: false }
+  );
+  assert.deepEqual(
+    matchesTrigger(specificTrigger, "ig_comment", "START"),
+    { matched: false }
+  );
+
+  const upcomingTrigger: TriggerNodeData = {
+    label: "Upcoming Reel",
+    triggerType: "ig_comment",
+    keywords: ["START"],
+    matchMode: "contains",
+    postId: "any",
+    postContext: { status: "upcoming", topic: "New Reel" },
+  };
+
+  // Upcoming post must not hijack live comments on an unrelated post
+  assert.deepEqual(
+    matchesTrigger(upcomingTrigger, "ig_comment", "START", "reel_live_1"),
+    { matched: false }
+  );
+});

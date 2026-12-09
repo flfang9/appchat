@@ -3,8 +3,9 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { contacts, messages } from "@/db/schema";
-import { serializeMessage } from "@/lib/serializers";
-import { getInstagramConfig, sendInstagramDM } from "@/lib/instagram";
+import { serializeContact, serializeMessage } from "@/lib/serializers";
+import { resolveInstagramCredentials, sendInstagramDM } from "@/lib/instagram";
+import { getTikTokConfig, sendTikTokDM } from "@/lib/tiktok";
 import { pauseContactAutomation } from "@/lib/safety";
 
 export async function POST(request: Request) {
@@ -18,24 +19,41 @@ export async function POST(request: Request) {
     );
   }
 
-  const contact = db
+  const contactRow = db
     .select()
     .from(contacts)
     .where(eq(contacts.id, contactId))
     .get();
 
-  if (!contact) {
+  if (!contactRow) {
     return NextResponse.json({ error: "Contact not found" }, { status: 404 });
   }
 
+  const contact = serializeContact(contactRow);
   let igDelivery: { delivered: boolean; error?: string } | undefined;
-  const cfg = getInstagramConfig();
-  if (contact.externalId && cfg.accessToken) {
-    const sent = await sendInstagramDM({
-      recipientId: contact.externalId,
-      text: content.trim(),
-    });
-    igDelivery = { delivered: sent.ok, error: sent.error };
+
+  if (contact.externalId) {
+    if (contact.channel === "tiktok") {
+      const ttCfg = getTikTokConfig();
+      if (ttCfg.accessToken && ttCfg.businessId) {
+        const sent = await sendTikTokDM({
+          recipientOpenId: contact.externalId,
+          text: content.trim(),
+        });
+        igDelivery = { delivered: sent.ok, error: sent.error };
+      }
+    } else {
+      const creds = resolveInstagramCredentials(contact.customFields.ig_account_id);
+      if (creds.accessToken) {
+        const sent = await sendInstagramDM({
+          recipientId: contact.externalId,
+          text: content.trim(),
+          accountId: creds.accountId,
+          accessToken: creds.accessToken,
+        });
+        igDelivery = { delivered: sent.ok, error: sent.error };
+      }
+    }
   }
 
   const now = new Date().toISOString();
@@ -44,7 +62,7 @@ export async function POST(request: Request) {
     contactId,
     flowId: null,
     sender: "agent",
-    channel: "instagram",
+    channel: contact.channel || "instagram",
     eventType: "dm",
     content: content.trim(),
     buttonsJson: "[]",

@@ -32,6 +32,7 @@ function initializeDatabase() {
       name TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       channel TEXT NOT NULL DEFAULT 'instagram',
+      account_id TEXT,
       status TEXT NOT NULL DEFAULT 'active',
       nodes_json TEXT NOT NULL,
       edges_json TEXT NOT NULL,
@@ -149,6 +150,14 @@ function initializeDatabase() {
       claimed_profile_id TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS waitlist_signups (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      plan TEXT NOT NULL DEFAULT 'indie',
+      app_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS playbook_memories (
       id TEXT PRIMARY KEY,
       signal TEXT NOT NULL,
@@ -161,6 +170,37 @@ function initializeDatabase() {
       uses INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scheduled_jobs (
+      id TEXT PRIMARY KEY,
+      flow_id TEXT NOT NULL,
+      contact_id TEXT NOT NULL,
+      next_node_id TEXT NOT NULL,
+      account_id TEXT,
+      channel TEXT NOT NULL DEFAULT 'instagram',
+      post_id TEXT,
+      public_base_url TEXT,
+      trigger_text TEXT NOT NULL DEFAULT '',
+      variant TEXT,
+      run_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      error TEXT,
+      created_at TEXT NOT NULL,
+      executed_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS learning_runs (
+      id TEXT PRIMARY KEY,
+      mode TEXT NOT NULL DEFAULT 'suggest',
+      flow_id TEXT,
+      action_type TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      before_snapshot_json TEXT,
+      after_snapshot_json TEXT,
+      status TEXT NOT NULL DEFAULT 'proposed',
+      created_at TEXT NOT NULL,
+      applied_at TEXT
     );
   `);
 
@@ -177,8 +217,13 @@ function initializeDatabase() {
       }
     }
   };
+  ensureColumn("flows", "account_id", "TEXT");
   ensureColumn("contacts", "external_id", "TEXT");
   ensureColumn("smart_links", "post_id", "TEXT");
+  ensureColumn("smart_links", "channel", "TEXT NOT NULL DEFAULT 'instagram'");
+  ensureColumn("smart_links", "variant", "TEXT");
+  ensureColumn("execution_logs", "variant", "TEXT");
+  ensureColumn("ig_accounts", "token_expires_at", "TEXT");
   ensureColumn("attribution_events", "post_id", "TEXT");
   ensureColumn("attribution_events", "external_event_id", "TEXT");
 
@@ -189,6 +234,11 @@ function initializeDatabase() {
         WHERE external_event_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_click_fp_lookup
         ON click_fingerprints(ip_hash, platform, claimed_at, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_click_fp_profile
+        ON click_fingerprints(claimed_profile_id)
+        WHERE claimed_profile_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_due
+        ON scheduled_jobs(status, run_at);
     `);
   } catch {
     // Ignore concurrent index creation races across Next.js build workers

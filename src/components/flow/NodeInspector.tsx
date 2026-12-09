@@ -193,7 +193,26 @@ export function NodeInspector({
                     : [];
 
                 return (
-                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Target Post / Reel ID (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={typeof d.postId === "string" && d.postId !== "any" ? d.postId : ""}
+                        onChange={(e) =>
+                          update({ postId: e.target.value.trim() || "any" })
+                        }
+                        placeholder="Leave blank for any post, or paste Post/Reel ID"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      />
+                      <p className="mt-1 text-[11px] text-slate-400">
+                        Exact Post ID matches always take priority over &ldquo;any post&rdquo; flows.
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-semibold text-slate-600">
                         Rotating Public Replies ({replies.length})
@@ -244,6 +263,7 @@ export function NodeInspector({
                         </button>
                       </div>
                     ))}
+                    </div>
                   </div>
                 );
               })()}

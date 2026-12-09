@@ -5,6 +5,7 @@ export const flows = sqliteTable("flows", {
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
   channel: text("channel").notNull().default("instagram"),
+  accountId: text("account_id"),
   status: text("status").notNull().default("active"),
   nodesJson: text("nodes_json").notNull(),
   edgesJson: text("edges_json").notNull(),
@@ -48,6 +49,7 @@ export const executionLogs = sqliteTable("execution_logs", {
   triggerType: text("trigger_type").notNull(),
   triggerText: text("trigger_text").notNull(),
   nodesExecutedJson: text("nodes_executed_json").notNull(),
+  variant: text("variant"),
   status: text("status").notNull().default("completed"),
   createdAt: text("created_at").notNull(),
 });
@@ -73,6 +75,7 @@ export const igAccounts = sqliteTable("ig_accounts", {
   username: text("username").notNull(),
   name: text("name").notNull().default(""),
   accessToken: text("access_token").notNull(),
+  tokenExpiresAt: text("token_expires_at"),
   status: text("status").notNull().default("connected"), // connected | pending_invite | error
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -83,6 +86,8 @@ export const smartLinks = sqliteTable("smart_links", {
   flowId: text("flow_id"),
   postId: text("post_id"),
   contactId: text("contact_id"),
+  channel: text("channel").notNull().default("instagram"),
+  variant: text("variant"),
   label: text("label").notNull().default("App Download"),
   iosUrl: text("ios_url").notNull(),
   androidUrl: text("android_url").notNull().default(""),
@@ -134,4 +139,35 @@ export const playbookMemories = sqliteTable("playbook_memories", {
   uses: integer("uses").notNull().default(0),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
+});
+
+export const scheduledJobs = sqliteTable("scheduled_jobs", {
+  id: text("id").primaryKey(),
+  flowId: text("flow_id").notNull(),
+  contactId: text("contact_id").notNull(),
+  nextNodeId: text("next_node_id").notNull(),
+  accountId: text("account_id"),
+  channel: text("channel").notNull().default("instagram"),
+  postId: text("post_id"),
+  publicBaseUrl: text("public_base_url"),
+  triggerText: text("trigger_text").notNull().default(""),
+  variant: text("variant"),
+  runAt: text("run_at").notNull(),
+  status: text("status").notNull().default("pending"), // pending | completed | failed | cancelled
+  error: text("error"),
+  createdAt: text("created_at").notNull(),
+  executedAt: text("executed_at"),
+});
+
+export const learningRuns = sqliteTable("learning_runs", {
+  id: text("id").primaryKey(),
+  mode: text("mode").notNull().default("suggest"), // suggest | auto
+  flowId: text("flow_id"),
+  actionType: text("action_type").notNull(), // optimize_flow | calibrate_safety | demote_memory
+  summary: text("summary").notNull(),
+  beforeSnapshotJson: text("before_snapshot_json"),
+  afterSnapshotJson: text("after_snapshot_json"),
+  status: text("status").notNull().default("proposed"), // proposed | applied | rolled_back | dismissed
+  createdAt: text("created_at").notNull(),
+  appliedAt: text("applied_at"),
 });

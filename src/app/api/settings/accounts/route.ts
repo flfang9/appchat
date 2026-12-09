@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   deleteInstagramAccount,
   listInstagramAccounts,
+  refreshInstagramAccountToken,
   upsertInstagramAccount,
 } from "@/lib/instagram";
 
@@ -12,12 +13,20 @@ function mask(val: string): string {
 }
 
 export async function GET() {
+  const nowMs = Date.now();
   const accounts = listInstagramAccounts().map((a) => ({
     id: a.id,
     username: a.username,
     name: a.name,
     status: a.status,
     maskedToken: mask(a.accessToken),
+    tokenExpiresAt: a.tokenExpiresAt ?? null,
+    tokenDaysLeft: a.tokenExpiresAt
+      ? Math.max(
+          0,
+          Math.round((new Date(a.tokenExpiresAt).getTime() - nowMs) / 86400000)
+        )
+      : null,
     updatedAt: a.updatedAt,
   }));
   return NextResponse.json({ accounts });
@@ -46,6 +55,21 @@ export async function POST(request: Request) {
 
   upsertInstagramAccount({ id, username, name, accessToken, status });
   return NextResponse.json({ ok: true, id, username }, { status: 201 });
+}
+
+export async function PATCH(request: Request) {
+  let body: { id?: string };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  const id = String(body.id || "").trim();
+  if (!id) {
+    return NextResponse.json({ error: "id is required" }, { status: 400 });
+  }
+  const res = await refreshInstagramAccountToken(id);
+  return NextResponse.json(res, { status: res.ok ? 200 : 400 });
 }
 
 export async function DELETE(request: Request) {

@@ -18,7 +18,9 @@ import {
   computeMetaWindow,
   getInboxIntelligenceReport,
 } from "@/lib/intelligence";
-import { getInstagramConfig, sendInstagramDM } from "@/lib/instagram";
+import { resolvePublicBaseUrl } from "@/lib/attribution";
+import { resolveInstagramCredentials, sendInstagramDM } from "@/lib/instagram";
+import { getTikTokConfig, sendTikTokDM } from "@/lib/tiktok";
 import { runSimulation } from "@/lib/engine";
 import {
   getSafetyPolicy,
@@ -40,6 +42,12 @@ import {
   computeFlowLearningMetrics,
   formatPlaybookContext,
 } from "@/lib/learning";
+import {
+  applyLearningRun,
+  dismissLearningRun,
+  rollbackLearningRun,
+  runAutonomousLearningCycle,
+} from "@/lib/learning-server";
 import { interpolate } from "@/lib/rules";
 
 const MCP_TOOLS = [
@@ -510,6 +518,40 @@ const MCP_TOOLS = [
       required: ["flowId"],
     },
   },
+  {
+    name: "run_learning_cycle",
+    description:
+      "Run the recursive self-improvement cycle. Defaults to 'suggest' mode (creates reviewable proposals in learning_runs for 1-click approval with rollback snapshots). Pass mode='auto' to apply immediately.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: {
+          type: "string",
+          enum: ["suggest", "auto"],
+          description: "Defaults to 'suggest'",
+        },
+      },
+    },
+  },
+  {
+    name: "manage_learning_run",
+    description:
+      "Approve & apply a proposed learning run, dismiss it, or roll back an applied learning run to its saved before-snapshot.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["apply", "rollback", "dismiss"],
+        },
+        runId: {
+          type: "string",
+          description: "The learning_runs ID (e.g. lrun-xxxxxxxx)",
+        },
+      },
+      required: ["action", "runId"],
+    },
+  },
 ];
 
 function findContactRow(args: Record<string, unknown>) {
@@ -748,14 +790,34 @@ async function handleToolCall(
     }
 
     let igDelivery: { delivered: boolean; error?: string } | undefined;
-    const cfg = getInstagramConfig();
-    if (row.externalId && cfg.accessToken) {
-      const sent = await sendInstagramDM({
-        recipientId: row.externalId,
-        text,
-        buttons,
-      });
-      igDelivery = { delivered: sent.ok, error: sent.error };
+    if (row.externalId) {
+      if (row.channel === "tiktok") {
+        const ttCfg = getTikTokConfig();
+        if (ttCfg.accessToken && ttCfg.businessId) {
+          const sent = await sendTikTokDM({
+            recipientOpenId: row.externalId,
+            text,
+            buttons,
+          });
+          igDelivery = { delivered: sent.ok, error: sent.error };
+        }
+      } else {
+        const contactFields = JSON.parse(row.customFieldsJson || "{}") as Record<
+          string,
+          string
+        >;
+        const creds = resolveInstagramCredentials(contactFields.ig_account_id);
+        if (creds.accessToken) {
+          const sent = await sendInstagramDM({
+            recipientId: row.externalId,
+            text,
+            buttons,
+            accountId: creds.accountId,
+            accessToken: creds.accessToken,
+          });
+          igDelivery = { delivered: sent.ok, error: sent.error };
+        }
+      }
     }
 
     const msgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
@@ -967,6 +1029,7 @@ async function handleToolCall(
           id: f.id,
           name: f.name,
           channel: f.channel,
+          accountId: f.accountId ?? null,
           status: f.status,
           keywords:
             trigger && "keywords" in trigger.data ? trigger.data.keywords : [],
@@ -984,6 +1047,7 @@ async function handleToolCall(
     const androidUrl = args.androidUrl ? String(args.androidUrl).trim() : "";
     const fallbackUrl = String(args.url || iosUrl).trim();
     const channel = args.channel === "tiktok" ? "tiktok" : "instagram";
+    const accountId = args.accountId ? String(args.accountId).trim() || null : null;
     const postId = args.postId ? String(args.postId) : null;
     const rawPostContext =
       args.postContext && typeof args.postContext === "object"
@@ -1005,6 +1069,7 @@ async function handleToolCall(
         flowId,
         postId,
         contactId: null,
+        channel,
         label: flowName,
         iosUrl,
         androidUrl,
@@ -1164,6 +1229,7 @@ async function handleToolCall(
         name: flowName,
         description: `Created via MCP · keyword "${kw}" → ${iosUrl}`,
         channel,
+        accountId,
         status: activate ? "active" : "draft",
         nodesJson: JSON.stringify(nodes),
         edgesJson: JSON.stringify(edges),
@@ -1181,6 +1247,7 @@ async function handleToolCall(
       status: activate ? "active" : "draft",
       keyword: kw,
       channel,
+      accountId,
       postId,
       trackedUrl,
       editorUrl: `${origin}/flows/${flowId}`,
@@ -1253,6 +1320,7 @@ async function handleToolCall(
         flowId,
         postId: built.postId,
         contactId: null,
+        channel: built.channel,
         label: built.name,
         iosUrl,
         androidUrl,
@@ -1268,6 +1336,7 @@ async function handleToolCall(
         name: built.name,
         description: built.description,
         channel: built.channel,
+        accountId: args.accountId ? String(args.accountId).trim() || null : null,
         status: flowStatus,
         nodesJson: JSON.stringify(built.nodes),
         edgesJson: JSON.stringify(built.edges),
@@ -1483,6 +1552,21 @@ async function handleToolCall(
     };
   }
 
+  if (name === "run_learning_cycle") {
+    const mode = args.mode === "auto" ? "auto" : "suggest";
+    return runAutonomousLearningCycle({ mode });
+  }
+
+  if (name === "manage_learning_run") {
+    const action = String(args.action || "");
+    const runId = String(args.runId || "").trim();
+    if (!runId) return { error: "runId is required." };
+    if (action === "apply") return applyLearningRun(runId);
+    if (action === "rollback") return rollbackLearningRun(runId);
+    if (action === "dismiss") return dismissLearningRun(runId);
+    return { error: `Unknown action: ${action}` };
+  }
+
   if (name === "get_revenue") {
     const days = Number(args.days) || 30;
     const cutoff = Date.now() - days * 86400000;
@@ -1622,7 +1706,9 @@ async function handleToolCall(
 }
 
 export async function GET(request: Request) {
-  const origin = new URL(request.url).origin;
+  const origin =
+    resolvePublicBaseUrl(request, process.env.APP_PUBLIC_URL) ||
+    new URL(request.url).origin;
   return NextResponse.json({
     name: "appchat-mcp",
     version: "2.0.0",
@@ -1634,7 +1720,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const origin = new URL(request.url).origin;
+  const origin =
+    resolvePublicBaseUrl(request, process.env.APP_PUBLIC_URL) ||
+    new URL(request.url).origin;
   let body: {
     jsonrpc?: string;
     id?: string | number | null;

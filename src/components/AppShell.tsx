@@ -15,6 +15,7 @@ import {
   ArrowRight,
   X,
   BarChart3,
+  Brain,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
@@ -26,6 +27,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard, group: "Workspace" },
   { href: "/flows", label: "Automations", icon: Workflow, group: "Workspace" },
   { href: "/attribution", label: "Attribution", icon: BarChart3, group: "Workspace" },
+  { href: "/learning", label: "Learning", icon: Brain, group: "Workspace" },
   { href: "/contacts", label: "Contacts", icon: Users, group: "Audience" },
   { href: "/inbox", label: "Live Chat", icon: MessageSquare, group: "Audience" },
   { href: "/simulator", label: "Simulator", icon: Smartphone, group: "Channels" },

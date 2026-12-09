@@ -1,23 +1,28 @@
 import crypto from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
-import { db } from "@/db";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { db } from "../db/index.ts";
 import {
   contacts,
   executionLogs,
   flows,
   messages,
+  playbookMemories,
+  scheduledJobs,
   smartLinks,
-} from "@/db/schema";
-import { serializeContact, serializeFlow } from "./serializers";
+} from "../db/schema.ts";
+import { serializeContact, serializeFlow, serializeMessage } from "./serializers.ts";
 import {
   evaluateCondition,
   interpolate,
   isOptOutMessage,
   matchesTrigger,
   pickPublicReply,
-} from "./rules";
-import { classifyMessageSignals, dispatchAgentWebhook } from "./intelligence";
-import { getSafetyStatus, isContactAutomationPaused } from "./safety";
+} from "./rules.ts";
+import { generateDynamicAiReply } from "./ai-reply.ts";
+import { classifyMessageSignals, dispatchAgentWebhook } from "./intelligence.ts";
+import { formatPlaybookContext } from "./learning.ts";
+import type { PostContext } from "./post-automation.ts";
+import { getSafetyStatus, isContactAutomationPaused } from "./safety.ts";
 import type {
   AbSplitNodeData,
   ActionNodeData,
@@ -37,16 +42,46 @@ import type {
   TriggerType,
 } from "./types";
 
+function isSafeOutboundUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+    const host = u.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "0.0.0.0" ||
+      host === "169.254.169.254" ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function fireWebhookAsync(
   url: string,
   payload: Record<string, unknown>
 ): void {
-  if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+  if (!isSafeOutboundUrl(url)) return;
   fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   }).catch(() => {});
+}
+
+function delayToMs(duration: number, unit: DelayNodeData["unit"]): number {
+  const safe = Number.isFinite(duration) ? Math.max(0, duration) : 0;
+  if (unit === "hours") return safe * 3600 * 1000;
+  if (unit === "minutes") return safe * 60 * 1000;
+  return safe * 1000;
 }
 
 function buildSmartAiReply(
@@ -83,6 +118,8 @@ export interface SimulateInput {
   postId?: string;
   buttonId?: string;
   publicBaseUrl?: string;
+  accountId?: string;
+  scheduleDelays?: boolean;
 }
 
 function wrapTrackedButtons(
@@ -91,10 +128,14 @@ function wrapTrackedButtons(
     flowId: string;
     postId?: string;
     contactId: string;
+    channel?: string;
+    variant?: "A" | "B";
+    androidUrl?: string;
     publicBaseUrl?: string;
   }
 ): MessageButton[] {
   const now = new Date().toISOString();
+  const channel = opts.channel || "instagram";
   return buttons.map((btn) => {
     if (btn.type !== "url" || !btn.url) return btn;
 
@@ -116,9 +157,11 @@ function wrapTrackedButtons(
             flowId: opts.flowId,
             postId: opts.postId ?? template.postId ?? null,
             contactId: opts.contactId,
+            channel: template.channel || channel,
+            variant: opts.variant ?? null,
             label: template.label || btn.label,
             iosUrl: template.iosUrl,
-            androidUrl: template.androidUrl,
+            androidUrl: template.androidUrl || opts.androidUrl || "",
             fallbackUrl: template.fallbackUrl,
             clicks: 0,
             createdAt: now,
@@ -142,9 +185,11 @@ function wrapTrackedButtons(
         flowId: opts.flowId,
         postId: opts.postId ?? null,
         contactId: opts.contactId,
+        channel,
+        variant: opts.variant ?? null,
         label: btn.label,
         iosUrl: btn.url,
-        androidUrl: "",
+        androidUrl: opts.androidUrl || "",
         fallbackUrl: btn.url,
         clicks: 0,
         createdAt: now,
@@ -380,9 +425,26 @@ export function runSimulation(input: SimulateInput): SimulationResult {
 
     const candidates = input.flowId
       ? allFlowRows.filter((f) => f.id === input.flowId)
-      : allFlowRows.filter((f) => f.status === "active");
+      : allFlowRows.filter((f) => {
+          if (f.status !== "active") return false;
+          // If a flow is scoped to a specific IG account, only match webhooks for that account
+          if (f.accountId && input.accountId && f.accountId !== input.accountId) {
+            return false;
+          }
+          if (f.accountId && !input.accountId && input.eventType !== "button_click") {
+            return false;
+          }
+          return true;
+        });
+
+    let bestMatch:
+      | { flow: FlowRecord; node: FlowNode; viaFuzzy: boolean; score: number }
+      | undefined;
 
     for (const flow of candidates) {
+      const exactAccountMatch = Boolean(
+        flow.accountId && input.accountId && flow.accountId === input.accountId
+      );
       for (const n of flow.nodes) {
         if (n.type !== "trigger") continue;
         const m = matchesTrigger(
@@ -392,28 +454,26 @@ export function runSimulation(input: SimulateInput): SimulationResult {
           input.postId
         );
         if (m.matched) {
-          if (m.exactPostMatch) {
-            targetFlow = flow;
-            startNode = n;
-            matchedViaFuzzy = Boolean(m.viaFuzzy);
-            break;
+          const score =
+            (exactAccountMatch ? 2 : 0) + (m.exactPostMatch ? 1 : 0);
+          if (!bestMatch || score > bestMatch.score) {
+            bestMatch = {
+              flow,
+              node: n,
+              viaFuzzy: Boolean(m.viaFuzzy),
+              score,
+            };
           }
-          if (!targetFlow) {
-            targetFlow = flow;
-            startNode = n;
-            matchedViaFuzzy = Boolean(m.viaFuzzy);
-          }
+          if (score === 3) break;
         }
       }
-      if (
-        targetFlow &&
-        startNode &&
-        typeof (startNode.data as TriggerNodeData).postId === "string" &&
-        (startNode.data as TriggerNodeData).postId !== "" &&
-        String((startNode.data as TriggerNodeData).postId).toLowerCase() !== "any"
-      ) {
-        break;
-      }
+      if (bestMatch?.score === 3) break;
+    }
+
+    if (bestMatch) {
+      targetFlow = bestMatch.flow;
+      startNode = bestMatch.node;
+      matchedViaFuzzy = bestMatch.viaFuzzy;
     }
   }
 
@@ -500,6 +560,11 @@ export function runSimulation(input: SimulateInput): SimulationResult {
   const visited = new Set<string>();
   let steps = 0;
   let waitingForInput = false;
+  let scheduledJobId: string | undefined;
+  let abVariant: "A" | "B" | undefined =
+    contact.customFields.ab_variant === "A" || contact.customFields.ab_variant === "B"
+      ? (contact.customFields.ab_variant as "A" | "B")
+      : undefined;
 
   while (currentNode && steps < 25) {
     steps++;
@@ -560,7 +625,7 @@ export function runSimulation(input: SimulateInput): SimulationResult {
         });
       } else if (data.actionType === "http_webhook" && data.webhookUrl) {
         fireWebhookAsync(data.webhookUrl, {
-          event: "appchat.action",
+          event: "flowchat.action",
           flowId: targetFlow.id,
           flowName: targetFlow.name,
           triggerText: input.text,
@@ -594,6 +659,11 @@ export function runSimulation(input: SimulateInput): SimulationResult {
       const pctA = Math.min(95, Math.max(5, data.splitPercentA ?? 50));
       const roll = Math.random() * 100;
       const branch = roll < pctA ? "variantA" : "variantB";
+      abVariant = branch === "variantA" ? "A" : "B";
+      contact.customFields = {
+        ...contact.customFields,
+        ab_variant: abVariant,
+      };
       nextEdge = targetFlow.edges.find(
         (e) => e.source === node.id && e.sourceHandle === branch
       );
@@ -609,12 +679,46 @@ export function runSimulation(input: SimulateInput): SimulationResult {
       });
     } else if (node.type === "delay") {
       const data = node.data as DelayNodeData;
-      trace.push({
-        nodeId: node.id,
-        nodeType: "delay",
-        label: data.label || "Smart Delay",
-        detail: `Simulated wait: ${data.duration} ${data.unit}`,
-      });
+      const waitMs = delayToMs(data.duration, data.unit);
+      if (input.scheduleDelays && waitMs > 10_000 && nextEdge) {
+        const jobId = `job-${crypto.randomUUID().slice(0, 8)}`;
+        const runAt = new Date(Date.now() + waitMs).toISOString();
+        db.insert(scheduledJobs)
+          .values({
+            id: jobId,
+            flowId: targetFlow.id,
+            contactId: contact.id,
+            nextNodeId: nextEdge.target,
+            accountId: input.accountId ?? contact.customFields.ig_account_id ?? null,
+            channel: contact.channel,
+            postId: input.postId ?? null,
+            publicBaseUrl: input.publicBaseUrl ?? null,
+            triggerText: input.text,
+            variant: abVariant ?? null,
+            runAt,
+            status: "pending",
+            error: null,
+            createdAt: now,
+            executedAt: null,
+          })
+          .run();
+        scheduledJobId = jobId;
+        waitingForInput = true;
+        trace.push({
+          nodeId: node.id,
+          nodeType: "delay",
+          label: data.label || "Smart Delay",
+          detail: `Scheduled follow-up in ${data.duration} ${data.unit} (${jobId})`,
+        });
+        nextEdge = undefined;
+      } else {
+        trace.push({
+          nodeId: node.id,
+          nodeType: "delay",
+          label: data.label || "Smart Delay",
+          detail: `Simulated wait: ${data.duration} ${data.unit}`,
+        });
+      }
     } else if (node.type === "ai_reply") {
       const data = node.data as AiReplyNodeData;
       const renderedText = buildSmartAiReply(data, contact, input.text);
@@ -633,6 +737,8 @@ export function runSimulation(input: SimulateInput): SimulationResult {
         flowId: targetFlow.id,
         postId: input.postId,
         contactId: contact.id,
+        channel: contact.channel,
+        variant: abVariant,
         publicBaseUrl: input.publicBaseUrl,
       });
       const botMsgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
@@ -671,6 +777,7 @@ export function runSimulation(input: SimulateInput): SimulationResult {
           renderedText.length > 55
             ? `${renderedText.slice(0, 55)}…`
             : renderedText,
+        messageId: botMsg.id,
       });
     } else if (node.type === "message") {
       const data = node.data as MessageNodeData;
@@ -679,6 +786,9 @@ export function runSimulation(input: SimulateInput): SimulationResult {
         flowId: targetFlow.id,
         postId: input.postId,
         contactId: contact.id,
+        channel: contact.channel,
+        variant: abVariant,
+        androidUrl: typeof data.androidUrl === "string" ? data.androidUrl : undefined,
         publicBaseUrl: input.publicBaseUrl,
       });
       const botMsgId = `msg-${crypto.randomUUID().slice(0, 8)}`;
@@ -752,8 +862,12 @@ export function runSimulation(input: SimulateInput): SimulationResult {
   const isNewTrigger = input.eventType !== "button_click";
   db.update(flows)
     .set({
-      triggerCount: targetFlow.triggerCount + (isNewTrigger ? 1 : 0),
-      completedCount: targetFlow.completedCount + (waitingForInput ? 0 : 1),
+      triggerCount: isNewTrigger
+        ? sql`${flows.triggerCount} + 1`
+        : flows.triggerCount,
+      completedCount: waitingForInput
+        ? flows.completedCount
+        : sql`${flows.completedCount} + 1`,
       updatedAt: finishedAt,
     })
     .where(eq(flows.id, targetFlow.id))
@@ -767,6 +881,7 @@ export function runSimulation(input: SimulateInput): SimulationResult {
       triggerType: input.eventType,
       triggerText: input.text,
       nodesExecutedJson: JSON.stringify(trace.map((t) => t.nodeId)),
+      variant: abVariant ?? null,
       status: waitingForInput ? "waiting" : "completed",
       createdAt: finishedAt,
     })
@@ -797,5 +912,401 @@ export function runSimulation(input: SimulateInput): SimulationResult {
     messages: generatedMessages,
     trace,
     updatedContact: { ...contact, lastActiveAt: finishedAt },
+    ...(scheduledJobId ? { scheduledJobId } : {}),
+    ...(abVariant ? { variant: abVariant } : {}),
   };
+}
+
+/**
+ * Async production execution wrapper: runs the flow graph and upgrades any
+ * `ai_reply` nodes using live BYOK LLM + postContext + Playbook Memory
+ * (while incrementing `playbook_memories.uses` so conversion rates can be measured).
+ */
+export async function runFlowExecution(
+  input: SimulateInput
+): Promise<SimulationResult> {
+  const sim = runSimulation(input);
+  if (!sim.matchedFlowId) return sim;
+
+  const aiSteps = sim.trace.filter((t) => t.nodeType === "ai_reply");
+  if (aiSteps.length === 0) return sim;
+
+  const flowRow = db
+    .select()
+    .from(flows)
+    .where(eq(flows.id, sim.matchedFlowId))
+    .get();
+  if (!flowRow) return sim;
+  const flow = serializeFlow(flowRow);
+
+  const trigNode = flow.nodes.find((n) => n.type === "trigger");
+  const postContext =
+    (trigNode?.data?.postContext as PostContext | undefined) ?? null;
+
+  const recentMsgs = db
+    .select()
+    .from(messages)
+    .where(eq(messages.contactId, sim.updatedContact.id))
+    .orderBy(desc(messages.createdAt))
+    .limit(12)
+    .all()
+    .reverse()
+    .map(serializeMessage);
+
+  const inboundSignals = classifyMessageSignals(input.text);
+  const allMemories = db
+    .select()
+    .from(playbookMemories)
+    .orderBy(desc(playbookMemories.revenueCents))
+    .all();
+
+  const playbookContext = formatPlaybookContext(allMemories, inboundSignals);
+
+  // Track which top memories were injected so we can measure conversion rate per memory
+  if (allMemories.length > 0 && playbookContext) {
+    const signalSet = new Set(inboundSignals.map((s) => s.toLowerCase()));
+    const topIds = [...allMemories]
+      .sort((a, b) => {
+        const aMatch = signalSet.has(a.signal.toLowerCase()) ? 1 : 0;
+        const bMatch = signalSet.has(b.signal.toLowerCase()) ? 1 : 0;
+        return (
+          bMatch * 1_000_000 +
+          b.revenueCents -
+          (aMatch * 1_000_000 + a.revenueCents)
+        );
+      })
+      .slice(0, 5)
+      .map((m) => m.id);
+    if (topIds.length > 0) {
+      db.update(playbookMemories)
+        .set({ uses: sql`${playbookMemories.uses} + 1` })
+        .where(inArray(playbookMemories.id, topIds))
+        .run();
+    }
+  }
+
+  const msgById = new Map(sim.messages.map((m) => [m.id, m]));
+  for (const step of aiSteps) {
+    const node = flow.nodes.find((n) => n.id === step.nodeId);
+    if (!node || node.type !== "ai_reply") continue;
+    const data = node.data as AiReplyNodeData;
+
+    const generated = await generateDynamicAiReply({
+      contact: sim.updatedContact,
+      recentMessages: recentMsgs,
+      systemPrompt: data.systemPrompt,
+      fallbackText: data.fallbackText,
+      postContext,
+      playbookContext: playbookContext || undefined,
+    });
+
+    const targetBotMsg = step.messageId ? msgById.get(step.messageId) : undefined;
+    if (targetBotMsg && generated.text) {
+      targetBotMsg.content = generated.text;
+      db.update(messages)
+        .set({ content: generated.text })
+        .where(eq(messages.id, targetBotMsg.id))
+        .run();
+      step.detail = `[${generated.provider}] ${
+        generated.text.length > 55
+          ? `${generated.text.slice(0, 55)}…`
+          : generated.text
+      }`;
+    }
+  }
+
+  return sim;
+}
+
+/**
+ * Resumes a previously scheduled delay job from its `nextNodeId`.
+ */
+export async function resumeScheduledJob(jobId: string): Promise<{
+  ok: boolean;
+  messages: MessageRecord[];
+  contact?: ContactRecord;
+  error?: string;
+}> {
+  const claimed = db
+    .update(scheduledJobs)
+    .set({ status: "processing" })
+    .where(and(eq(scheduledJobs.id, jobId), eq(scheduledJobs.status, "pending")))
+    .run();
+
+  if (claimed.changes === 0) {
+    return { ok: false, messages: [], error: "Job not found or already claimed" };
+  }
+
+  const job = db
+    .select()
+    .from(scheduledJobs)
+    .where(eq(scheduledJobs.id, jobId))
+    .get();
+
+  if (!job) {
+    return { ok: false, messages: [], error: "Job not found" };
+  }
+
+  const now = new Date().toISOString();
+  try {
+    // Honor anti-ban velocity cap: defer by 5 minutes if currently throttled
+    const safety = getSafetyStatus();
+    if (safety.throttled) {
+      db.update(scheduledJobs)
+        .set({
+          status: "pending",
+          runAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+        })
+        .where(eq(scheduledJobs.id, jobId))
+        .run();
+      return { ok: true, messages: [] };
+    }
+
+    const contactRow = db
+      .select()
+      .from(contacts)
+      .where(eq(contacts.id, job.contactId))
+      .get();
+    const flowRow = db
+      .select()
+      .from(flows)
+      .where(eq(flows.id, job.flowId))
+      .get();
+
+    if (!contactRow || !flowRow) {
+      db.update(scheduledJobs)
+        .set({ status: "failed", error: "Contact or flow missing", executedAt: now })
+        .where(eq(scheduledJobs.id, jobId))
+        .run();
+      return { ok: false, messages: [], error: "Contact or flow missing" };
+    }
+
+    const contact = serializeContact(contactRow);
+    const pauseState = isContactAutomationPaused(contact);
+    if (pauseState.paused || !contact.subscribed) {
+      db.update(scheduledJobs)
+        .set({
+          status: "cancelled",
+          error: pauseState.reason || "Contact paused or opted out",
+          executedAt: now,
+        })
+        .where(eq(scheduledJobs.id, jobId))
+        .run();
+      return { ok: true, messages: [], contact };
+    }
+
+    const flow = serializeFlow(flowRow);
+    let currentNode = flow.nodes.find((n) => n.id === job.nextNodeId);
+    const visited = new Set<string>();
+    const generatedMessages: MessageRecord[] = [];
+    let abVariant: "A" | "B" | undefined =
+      job.variant === "A" || job.variant === "B" ? job.variant : undefined;
+    let steps = 0;
+
+    while (currentNode && steps < 15) {
+      steps++;
+      if (visited.has(currentNode.id)) break;
+      visited.add(currentNode.id);
+
+      const node: FlowNode = currentNode;
+      let nextEdge: FlowEdge | undefined = flow.edges.find(
+        (e) => e.source === node.id && !e.sourceHandle
+      );
+
+      if (node.type === "action") {
+        const data = node.data as ActionNodeData;
+        if (data.actionType === "add_tag" && data.tag && !contact.tags.includes(data.tag)) {
+          contact.tags = [...contact.tags, data.tag];
+        } else if (data.actionType === "remove_tag" && data.tag) {
+          contact.tags = contact.tags.filter((t) => t !== data.tag);
+        } else if (data.actionType === "set_field" && data.fieldKey) {
+          contact.customFields = {
+            ...contact.customFields,
+            [data.fieldKey]: data.fieldValue ?? "",
+          };
+        } else if (data.actionType === "http_webhook" && data.webhookUrl) {
+          fireWebhookAsync(data.webhookUrl, {
+            event: "flowchat.delayed_action",
+            flowId: flow.id,
+            contact,
+            timestamp: now,
+          });
+        }
+      } else if (node.type === "condition") {
+        const data = node.data as ConditionNodeData;
+        const passed = evaluateCondition(data, contact, job.triggerText);
+        nextEdge = flow.edges.find(
+          (e) => e.source === node.id && e.sourceHandle === (passed ? "true" : "false")
+        );
+      } else if (node.type === "ab_split") {
+        const data = node.data as AbSplitNodeData;
+        const pctA = Math.min(95, Math.max(5, data.splitPercentA ?? 50));
+        const branch = Math.random() * 100 < pctA ? "variantA" : "variantB";
+        abVariant = branch === "variantA" ? "A" : "B";
+        contact.customFields = { ...contact.customFields, ab_variant: abVariant };
+        nextEdge = flow.edges.find(
+          (e) => e.source === node.id && e.sourceHandle === branch
+        );
+      } else if (node.type === "delay") {
+        const data = node.data as DelayNodeData;
+        const waitMs = delayToMs(data.duration, data.unit);
+        if (waitMs > 10_000 && nextEdge) {
+          db.insert(scheduledJobs)
+            .values({
+              id: `job-${crypto.randomUUID().slice(0, 8)}`,
+              flowId: flow.id,
+              contactId: contact.id,
+              nextNodeId: nextEdge.target,
+              accountId: job.accountId,
+              channel: contact.channel,
+              postId: job.postId,
+              publicBaseUrl: job.publicBaseUrl,
+              triggerText: job.triggerText,
+              variant: abVariant ?? null,
+              runAt: new Date(Date.now() + waitMs).toISOString(),
+              status: "pending",
+              error: null,
+              createdAt: now,
+              executedAt: null,
+            })
+            .run();
+          nextEdge = undefined;
+        }
+      } else if (node.type === "message") {
+        const data = node.data as MessageNodeData;
+        const renderedText = interpolate(data.text || "", contact);
+        const trackedButtons = wrapTrackedButtons(data.buttons || [], {
+          flowId: flow.id,
+          postId: job.postId ?? undefined,
+          contactId: contact.id,
+          channel: contact.channel,
+          variant: abVariant,
+          androidUrl: typeof data.androidUrl === "string" ? data.androidUrl : undefined,
+          publicBaseUrl: job.publicBaseUrl ?? undefined,
+        });
+        const botMsg: MessageRecord = {
+          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+          contactId: contact.id,
+          flowId: flow.id,
+          sender: "bot",
+          channel: contact.channel,
+          eventType: "dm",
+          content: renderedText,
+          buttons: trackedButtons,
+          createdAt: new Date(Date.now() + steps * 50).toISOString(),
+        };
+        db.insert(messages)
+          .values({
+            id: botMsg.id,
+            contactId: botMsg.contactId,
+            flowId: botMsg.flowId,
+            sender: botMsg.sender,
+            channel: botMsg.channel,
+            eventType: botMsg.eventType,
+            content: botMsg.content,
+            buttonsJson: JSON.stringify(botMsg.buttons),
+            createdAt: botMsg.createdAt,
+          })
+          .run();
+        generatedMessages.push(botMsg);
+      } else if (node.type === "ai_reply") {
+        const data = node.data as AiReplyNodeData;
+        const trigNode = flow.nodes.find((n) => n.type === "trigger");
+        const postContext =
+          (trigNode?.data?.postContext as PostContext | undefined) ?? null;
+        const recentMsgs = db
+          .select()
+          .from(messages)
+          .where(eq(messages.contactId, contact.id))
+          .orderBy(desc(messages.createdAt))
+          .limit(10)
+          .all()
+          .reverse()
+          .map(serializeMessage);
+        const allMemories = db
+          .select()
+          .from(playbookMemories)
+          .orderBy(desc(playbookMemories.revenueCents))
+          .all();
+        const generated = await generateDynamicAiReply({
+          contact,
+          recentMessages: recentMsgs,
+          systemPrompt: data.systemPrompt,
+          fallbackText: data.fallbackText,
+          postContext,
+          playbookContext: formatPlaybookContext(allMemories) || undefined,
+        });
+        const rawButtons: MessageButton[] =
+          data.ctaLabel && data.ctaUrl
+            ? [
+                {
+                  id: `ai-cta-${node.id}`,
+                  label: data.ctaLabel,
+                  type: "url",
+                  url: data.ctaUrl,
+                },
+              ]
+            : [];
+        const buttons = wrapTrackedButtons(rawButtons, {
+          flowId: flow.id,
+          postId: job.postId ?? undefined,
+          contactId: contact.id,
+          channel: contact.channel,
+          variant: abVariant,
+          publicBaseUrl: job.publicBaseUrl ?? undefined,
+        });
+        const botMsg: MessageRecord = {
+          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+          contactId: contact.id,
+          flowId: flow.id,
+          sender: "bot",
+          channel: contact.channel,
+          eventType: "dm",
+          content: generated.text,
+          buttons,
+          createdAt: new Date(Date.now() + steps * 50).toISOString(),
+        };
+        db.insert(messages)
+          .values({
+            id: botMsg.id,
+            contactId: botMsg.contactId,
+            flowId: botMsg.flowId,
+            sender: botMsg.sender,
+            channel: botMsg.channel,
+            eventType: botMsg.eventType,
+            content: botMsg.content,
+            buttonsJson: JSON.stringify(botMsg.buttons),
+            createdAt: botMsg.createdAt,
+          })
+          .run();
+        generatedMessages.push(botMsg);
+      }
+
+      if (!nextEdge) break;
+      currentNode = flow.nodes.find((n) => n.id === nextEdge!.target);
+    }
+
+    db.update(contacts)
+      .set({
+        tagsJson: JSON.stringify(contact.tags),
+        customFieldsJson: JSON.stringify(contact.customFields),
+        lastActiveAt: now,
+      })
+      .where(eq(contacts.id, contact.id))
+      .run();
+
+    db.update(scheduledJobs)
+      .set({ status: "completed", executedAt: now })
+      .where(eq(scheduledJobs.id, jobId))
+      .run();
+
+    return { ok: true, messages: generatedMessages, contact };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Job execution failed";
+    db.update(scheduledJobs)
+      .set({ status: "failed", error: msg, executedAt: new Date().toISOString() })
+      .where(eq(scheduledJobs.id, jobId))
+      .run();
+    return { ok: false, messages: [], error: msg };
+  }
 }
