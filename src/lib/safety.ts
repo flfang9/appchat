@@ -171,16 +171,22 @@ export function resumeContactAutomation(contactId: string): { ok: boolean } {
   return { ok: true };
 }
 
-export function getSafetyStatus(nowMs: number = Date.now()) {
+export function getSafetyStatus(
+  nowMs: number = Date.now(),
+  accountId?: string
+) {
   const policy = getSafetyPolicy();
   const oneHourAgo = nowMs - 3600000;
   const oneDayAgo = nowMs - 86400000;
 
-  const recentMsgs = db
-    .select()
-    .from(messages)
-    .orderBy(desc(messages.createdAt))
-    .all();
+  const recentMsgs = accountId
+    ? db
+        .select()
+        .from(messages)
+        .where(eq(messages.accountId, accountId))
+        .orderBy(desc(messages.createdAt))
+        .all()
+    : db.select().from(messages).orderBy(desc(messages.createdAt)).all();
 
   let dmsLastHour = 0;
   let dmsLast24h = 0;

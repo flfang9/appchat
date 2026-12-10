@@ -34,6 +34,7 @@ function initializeDatabase() {
       description TEXT NOT NULL DEFAULT '',
       default_ios_url TEXT NOT NULL DEFAULT '',
       default_android_url TEXT NOT NULL DEFAULT '',
+      invite_token TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -228,6 +229,8 @@ function initializeDatabase() {
       }
     }
   };
+  ensureColumn("projects", "invite_token", "TEXT");
+  ensureColumn("messages", "account_id", "TEXT");
   ensureColumn("flows", "account_id", "TEXT");
   ensureColumn("flows", "project_id", "TEXT");
   ensureColumn("ig_accounts", "project_id", "TEXT");
@@ -255,6 +258,11 @@ function initializeDatabase() {
         WHERE claimed_profile_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_due
         ON scheduled_jobs(status, run_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_invite_token
+        ON projects(invite_token)
+        WHERE invite_token IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_messages_account_created
+        ON messages(account_id, created_at);
     `);
   } catch {
     // Ignore concurrent index creation races across Next.js build workers

@@ -9,17 +9,38 @@ import {
   messages,
 } from "@/db/schema";
 
-export async function GET() {
-  const allFlows = db.select().from(flows).all();
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const projectId = (searchParams.get("projectId") || "").trim() || null;
+
+  const allFlowsRaw = db.select().from(flows).all();
+  const allFlows = projectId
+    ? allFlowsRaw.filter((f) => f.projectId === projectId)
+    : allFlowsRaw;
+  const flowIdSet = new Set(allFlows.map((f) => f.id));
+
   const allContacts = db.select().from(contacts).all();
-  const allMessages = db.select().from(messages).all();
-  const allAttr = db.select().from(attributionEvents).all();
-  const recentLogs = db
+  const allMessagesRaw = db.select().from(messages).all();
+  const allMessages = projectId
+    ? allMessagesRaw.filter((m) => m.flowId && flowIdSet.has(m.flowId))
+    : allMessagesRaw;
+
+  const allAttrRaw = db.select().from(attributionEvents).all();
+  const allAttr = projectId
+    ? allAttrRaw.filter(
+        (e) => e.projectId === projectId || (e.flowId && flowIdSet.has(e.flowId))
+      )
+    : allAttrRaw;
+
+  const recentLogsRaw = db
     .select()
     .from(executionLogs)
     .orderBy(desc(executionLogs.createdAt))
-    .limit(12)
+    .limit(projectId ? 50 : 12)
     .all();
+  const recentLogs = projectId
+    ? recentLogsRaw.filter((l) => flowIdSet.has(l.flowId)).slice(0, 12)
+    : recentLogsRaw;
 
   const totalTriggers = allFlows.reduce((sum, f) => sum + f.triggerCount, 0);
   const totalCompleted = allFlows.reduce((sum, f) => sum + f.completedCount, 0);

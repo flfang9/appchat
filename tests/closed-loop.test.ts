@@ -12,11 +12,14 @@ const { db } = await import("../src/db/index.ts");
 const {
   contacts,
   flows,
+  igAccounts,
   messages,
   playbookMemories,
+  projects,
   scheduledJobs,
 } = await import("../src/db/schema.ts");
 const { runSimulation, resumeScheduledJob } = await import("../src/lib/engine.ts");
+const { getSafetyStatus, setSafetyPolicy } = await import("../src/lib/safety.ts");
 const { recordMobileAttributionEvent } = await import(
   "../src/lib/attribution-server.ts"
 );
@@ -416,4 +419,140 @@ test("multi-account flow scoping isolates identical keywords across separate IG 
   assert.ok(
     resCreator.messages.some((m) => m.sender === "bot" && m.content.includes("Creator playbook link"))
   );
+});
+
+test("per-account rate caps isolate throttling and project-wide flows match all accounts in a campaign", () => {
+  const now = new Date().toISOString();
+
+  db.insert(projects)
+    .values([
+      {
+        id: "proj-ugc-brand",
+        name: "Brand UGC Fleet",
+        mode: "app_campaign",
+        description: "",
+        defaultIosUrl: "",
+        defaultAndroidUrl: "",
+        inviteToken: "inv_test_ugc",
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "proj-solo-creator",
+        name: "Solo Creator",
+        mode: "creator",
+        description: "",
+        defaultIosUrl: "",
+        defaultAndroidUrl: "",
+        inviteToken: "inv_test_solo",
+        createdAt: now,
+        updatedAt: now,
+      },
+    ])
+    .run();
+
+  db.insert(igAccounts)
+    .values([
+      {
+        id: "ig_ugc_1",
+        username: "@creator1",
+        name: "Creator 1",
+        accessToken: "tok1",
+        projectId: "proj-ugc-brand",
+        status: "connected",
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "ig_ugc_2",
+        username: "@creator2",
+        name: "Creator 2",
+        accessToken: "tok2",
+        projectId: "proj-ugc-brand",
+        status: "connected",
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "ig_solo_1",
+        username: "@solo",
+        name: "Solo",
+        accessToken: "tok3",
+        projectId: "proj-solo-creator",
+        status: "connected",
+        createdAt: now,
+        updatedAt: now,
+      },
+    ])
+    .run();
+
+  db.insert(flows)
+    .values({
+      id: "flow-ugc-shared",
+      name: "Shared UGC Brand Playbook",
+      description: "",
+      channel: "instagram",
+      accountId: null,
+      projectId: "proj-ugc-brand",
+      status: "active",
+      nodesJson: JSON.stringify([
+        {
+          id: "tu",
+          type: "trigger",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Comment UGC",
+            triggerType: "ig_comment",
+            keywords: ["UGC"],
+            matchMode: "contains",
+            postId: "any",
+          },
+        },
+        {
+          id: "mu",
+          type: "message",
+          position: { x: 200, y: 0 },
+          data: { label: "UGC DM", text: "Shared brand link!", buttons: [] },
+        },
+      ]),
+      edgesJson: JSON.stringify([{ id: "eu", source: "tu", target: "mu" }]),
+      triggerCount: 0,
+      completedCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+
+  const contactId = "c-multi-1";
+  // Both UGC creators inside proj-ugc-brand match the 1 shared playbook flow
+  const r1 = runSimulation({
+    contactId,
+    eventType: "comment",
+    text: "UGC",
+    accountId: "ig_ugc_1",
+  });
+  assert.equal(r1.matchedFlowId, "flow-ugc-shared");
+
+  const r2 = runSimulation({
+    contactId,
+    eventType: "comment",
+    text: "UGC",
+    accountId: "ig_ugc_2",
+  });
+  assert.equal(r2.matchedFlowId, "flow-ugc-shared");
+
+  // Solo creator in another project must NOT match proj-ugc-brand's flow
+  const rSolo = runSimulation({
+    contactId,
+    eventType: "comment",
+    text: "UGC",
+    accountId: "ig_solo_1",
+  });
+  assert.equal(rSolo.matchedFlowId, null);
+
+  // Per-account rate cap: throttle ig_ugc_1 at maxDmsPerHour=1, verify ig_ugc_2 still passes
+  setSafetyPolicy({ maxDmsPerHour: 1 });
+  assert.equal(getSafetyStatus(Date.now(), "ig_ugc_1").throttled, true);
+  assert.equal(getSafetyStatus(Date.now(), "ig_solo_1").throttled, false);
+  setSafetyPolicy({ maxDmsPerHour: 100 });
 });

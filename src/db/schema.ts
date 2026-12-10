@@ -7,6 +7,7 @@ export const projects = sqliteTable("projects", {
   description: text("description").notNull().default(""),
   defaultIosUrl: text("default_ios_url").notNull().default(""),
   defaultAndroidUrl: text("default_android_url").notNull().default(""),
+  inviteToken: text("invite_token"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -46,6 +47,7 @@ export const messages = sqliteTable("messages", {
   id: text("id").primaryKey(),
   contactId: text("contact_id").notNull(),
   flowId: text("flow_id"),
+  accountId: text("account_id"),
   sender: text("sender").notNull(),
   channel: text("channel").notNull().default("instagram"),
   eventType: text("event_type").notNull().default("dm"),

@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { db } from "@/db";
+import { settings } from "@/db/schema";
 import {
   getConfiguredMobileWebhookSecret,
   verifyMobileWebhookAuth,
@@ -33,5 +35,13 @@ export async function POST(request: Request) {
   }
 
   const result = runAutonomousLearningCycle({ mode });
+  const now = new Date().toISOString();
+  db.insert(settings)
+    .values({ key: "last_cron_learning_at", value: now, updatedAt: now })
+    .onConflictDoUpdate({
+      target: settings.key,
+      set: { value: now, updatedAt: now },
+    })
+    .run();
   return NextResponse.json({ ok: true, ...result });
 }

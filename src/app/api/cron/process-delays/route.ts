@@ -1,7 +1,7 @@
 import { and, eq, lte } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { scheduledJobs } from "@/db/schema";
+import { scheduledJobs, settings } from "@/db/schema";
 import {
   getConfiguredMobileWebhookSecret,
   verifyMobileWebhookAuth,
@@ -87,6 +87,14 @@ export async function POST(request: Request) {
       errors: res.error ? [res.error, ...errors] : errors,
     });
   }
+
+  db.insert(settings)
+    .values({ key: "last_cron_delays_at", value: now, updatedAt: now })
+    .onConflictDoUpdate({
+      target: settings.key,
+      set: { value: now, updatedAt: now },
+    })
+    .run();
 
   return NextResponse.json({
     ok: true,

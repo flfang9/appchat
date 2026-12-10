@@ -6,6 +6,7 @@ import {
   contacts,
   executionLogs,
   flows,
+  igAccounts,
   messages,
   playbookMemories,
   scheduledJobs,
@@ -359,8 +360,10 @@ export function runSimulation(input: SimulateInput): SimulationResult {
     };
   }
 
-  // 1d. Anti-Ban Hourly/Daily Velocity Guard
-  const safety = getSafetyStatus();
+  // 1d. Anti-Ban Hourly/Daily Velocity Guard (enforced per Instagram account when accountId is known)
+  const effectiveAccountId =
+    input.accountId ?? contact.customFields.ig_account_id ?? undefined;
+  const safety = getSafetyStatus(Date.now(), effectiveAccountId);
   if (safety.throttled && input.eventType !== "button_click") {
     db.update(contacts)
       .set({ lastActiveAt: now })
@@ -427,16 +430,30 @@ export function runSimulation(input: SimulateInput): SimulationResult {
     };
     const triggerType = triggerMap[input.eventType] ?? "dm_keyword";
 
+    // Resolve the incoming IG account's projectId (if assigned to a Project/Campaign)
+    const incomingAccountProjectId = effectiveAccountId
+      ? db
+          .select({ projectId: igAccounts.projectId })
+          .from(igAccounts)
+          .where(eq(igAccounts.id, effectiveAccountId))
+          .get()?.projectId ?? null
+      : null;
+
     const candidates = input.flowId
       ? allFlowRows.filter((f) => f.id === input.flowId)
       : allFlowRows.filter((f) => {
           if (f.status !== "active") return false;
-          // If a flow is scoped to a specific IG account, only match webhooks for that account
-          if (f.accountId && input.accountId && f.accountId !== input.accountId) {
-            return false;
-          }
-          if (f.accountId && !input.accountId && input.eventType !== "button_click") {
-            return false;
+          // 1. Account-specific flow only matches that exact account
+          if (f.accountId) {
+            if (!effectiveAccountId || f.accountId !== effectiveAccountId) {
+              return false;
+            }
+          } else if (f.projectId) {
+            // 2. Project-wide playbook flow matches all accounts inside that project (e.g. 20 UGC creators),
+            //    and never fires on accounts outside that project.
+            if (!incomingAccountProjectId || f.projectId !== incomingAccountProjectId) {
+              return false;
+            }
           }
           return true;
         });
@@ -447,7 +464,13 @@ export function runSimulation(input: SimulateInput): SimulationResult {
 
     for (const flow of candidates) {
       const exactAccountMatch = Boolean(
-        flow.accountId && input.accountId && flow.accountId === input.accountId
+        flow.accountId && effectiveAccountId && flow.accountId === effectiveAccountId
+      );
+      const exactProjectMatch = Boolean(
+        !flow.accountId &&
+          flow.projectId &&
+          incomingAccountProjectId &&
+          flow.projectId === incomingAccountProjectId
       );
       for (const n of flow.nodes) {
         if (n.type !== "trigger") continue;
@@ -459,7 +482,9 @@ export function runSimulation(input: SimulateInput): SimulationResult {
         );
         if (m.matched) {
           const score =
-            (exactAccountMatch ? 2 : 0) + (m.exactPostMatch ? 1 : 0);
+            (exactAccountMatch ? 4 : 0) +
+            (exactProjectMatch ? 2 : 0) +
+            (m.exactPostMatch ? 1 : 0);
           if (!bestMatch || score > bestMatch.score) {
             bestMatch = {
               flow,
@@ -468,10 +493,10 @@ export function runSimulation(input: SimulateInput): SimulationResult {
               score,
             };
           }
-          if (score === 3) break;
+          if (score >= 5) break;
         }
       }
-      if (bestMatch?.score === 3) break;
+      if (bestMatch && bestMatch.score >= 5) break;
     }
 
     if (bestMatch) {
@@ -782,6 +807,7 @@ export function runSimulation(input: SimulateInput): SimulationResult {
           id: botMsg.id,
           contactId: botMsg.contactId,
           flowId: botMsg.flowId,
+          accountId: effectiveAccountId ?? null,
           sender: botMsg.sender,
           channel: botMsg.channel,
           eventType: botMsg.eventType,
@@ -834,6 +860,7 @@ export function runSimulation(input: SimulateInput): SimulationResult {
           id: botMsg.id,
           contactId: botMsg.contactId,
           flowId: botMsg.flowId,
+          accountId: effectiveAccountId ?? null,
           sender: botMsg.sender,
           channel: botMsg.channel,
           eventType: botMsg.eventType,
@@ -1079,8 +1106,8 @@ export async function resumeScheduledJob(jobId: string): Promise<{
 
   const now = new Date().toISOString();
   try {
-    // Honor anti-ban velocity cap: defer by 5 minutes if currently throttled
-    const safety = getSafetyStatus();
+    // Honor per-account anti-ban velocity cap: defer by 5 minutes if currently throttled
+    const safety = getSafetyStatus(Date.now(), job.accountId ?? undefined);
     if (safety.throttled) {
       db.update(scheduledJobs)
         .set({
